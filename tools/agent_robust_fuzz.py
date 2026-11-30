@@ -2,11 +2,17 @@
 
 DISCOVERY PROTOCOL: every falsified property below is a DISCOVERY to be fixed or documented,
 never silently weakened. Runs offline: no network, no model calls, no real sockets.
+
+Campaign 46349195841 corrections: the detection guarantee is against 1-alpha (alpha is the
+MISS probability), monotonicity of runs_to_detect is NON-INCREASING in p (a bigger defect needs
+fewer runs), heat's orientation-blindness holds to ~1 ulp in floats (pinned as such), and
+cascade_lambda's documented domain is |n| <= 1024 (guarded in the implementation).
 """
 from __future__ import annotations
 
 import math
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -27,12 +33,16 @@ def test_heat_bounded_on_unit_interval(p):
 
 @given(p=st.floats(min_value=-5, max_value=5, allow_nan=False))
 def test_heat_clamps_outside_unit_interval(p):
-    assert gs.heat(p) == 0.0
+    if p <= 0 or p >= 1:
+        assert gs.heat(p) == 0.0
+    else:
+        assert 0.0 <= gs.heat(p) <= 0.25 + 1e-12
 
 
 @given(p=prob)
-def test_heat_orientation_blind_exact(p):
-    assert gs.heat(p) == gs.heat(1 - p)
+def test_heat_orientation_blind_to_one_ulp(p):
+    # float reality: 1-(1-p) can double-round; the twin contract pins a tolerance, not identity
+    assert abs(gs.heat(p) - gs.heat(1 - p)) <= 4 * math.ulp(0.25)
 
 
 def test_heat_nan_passthrough():
@@ -54,9 +64,21 @@ def test_log_coordinate_exact(s):
     assert gs.log_coordinate(s) == 4 * s
 
 
-@given(n=finite)
+@given(n=st.floats(min_value=-1024, max_value=1024, allow_nan=False))
 def test_cascade_lambda_matches_phi_power(n):
     assert gs.cascade_lambda(n) == gs.PHI ** (-n)
+
+
+@given(n=st.one_of(st.floats(min_value=-1e6, max_value=-1025),
+                   st.floats(min_value=1025, max_value=1e6)))
+def test_cascade_lambda_raises_outside_documented_domain(n):
+    with pytest.raises(ValueError):
+        gs.cascade_lambda(n)
+
+
+def test_cascade_lambda_rejects_nan():
+    with pytest.raises(ValueError):
+        gs.cascade_lambda(float("nan"))
 
 
 @given(p=p_open, a=alpha)
@@ -64,14 +86,16 @@ def test_cascade_lambda_matches_phi_power(n):
 def test_runs_to_detect_detects_at_alpha(p, a):
     n = gs.runs_to_detect(p, a)
     assert n is not None and n >= 1
-    assert 1 - (1 - p) ** n >= a - 1e-9
+    # alpha is the MISS probability: after n runs the miss chance is (1-p)^n <= alpha
+    assert 1 - (1 - p) ** n >= (1 - a) - 1e-9
 
 
 @given(p1=p_open, p2=p_open)
 @settings(max_examples=200, deadline=None)
-def test_runs_to_detect_monotone(p1, p2):
+def test_runs_to_detect_non_increasing_in_p(p1, p2):
+    # a bigger defect needs FEWER runs (campaign 46349195841 falsified the wrong direction)
     if p1 <= p2:
-        assert gs.runs_to_detect(p1) <= gs.runs_to_detect(p2)
+        assert gs.runs_to_detect(p1) >= gs.runs_to_detect(p2)
 
 
 @given(tau=st.floats(min_value=0, max_value=1, allow_nan=False))

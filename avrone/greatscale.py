@@ -49,6 +49,12 @@ MAX_RUNS = 10**9
 
 
 def heat(h: float) -> float:
+    """Residual heat p*(1-p), clamped to [0, 1]; NaN passes through.
+
+    Orientation-blind only up to 1 ulp in binary floats: 1-(1-p) can double-round, so
+    heat(p) == heat(1-p) exactly is a real-number statement, not a float one (agent-robust
+    discovery, campaign 46349195841).
+    """
     x = float(h)
     if math.isnan(x):  # round 55: min/max turned NaN into 1.0, i.e. "on the cone floor"; JS gives NaN
         return math.nan
@@ -61,7 +67,16 @@ def residual_count(s: float) -> float:
 
 
 def cascade_lambda(n: float) -> float:
-    return PHI ** (-n)
+    """phi^-n: the cascade decay per residual unit.
+
+    |n| <= 1024: beyond that the double result is not representable, so raise a documented
+    ValueError instead of a raw OverflowError (the JS twin yields Infinity there; the daemon
+    is the reference, guards are documented defect fixes).
+    """
+    x = float(n)
+    if not (abs(x) <= 1024):
+        raise ValueError("cascade exponent |n| must be <= 1024")
+    return PHI ** (-x)
 
 
 def log_coordinate(s: float) -> float:

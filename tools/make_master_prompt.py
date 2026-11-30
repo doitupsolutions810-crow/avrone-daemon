@@ -37,7 +37,12 @@ def tree() -> str:
             out.append(f"├── tests/                  # {len(list(d.glob('test_*.py')))} test files, offline by default")
         else:
             out.append(f"├── {top}/")
-            for f in sorted(d.iterdir())[:12]:
+            # deterministic listing: bytecode caches and dotfiles are import side effects,
+            # never part of the tree (a tools/__pycache__ created mid-test made the committed
+            # file and a fresh build disagree: gate run 44963746450).
+            for f in [x for x in sorted(d.iterdir())
+                      if x.name != "__pycache__" and not x.name.startswith(".")
+                      and x.suffix != ".pyc"][:12]:
                 out.append(f"│   ├── {f.name}")
     for f in ("pyproject.toml", "Dockerfile", "docker-compose.yml", "README.md", "SYSTEM_ACCESS.md"):
         if (ROOT / f).exists():

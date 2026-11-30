@@ -1,0 +1,152 @@
+name: Agent squad campaign
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: agent-squad-campaign
+  cancel-in-progress: false
+jobs:
+  agent-edge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env: { AVRONE_LLM_MODE: mock, AVRONE_RUNNER: local }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" pytest-cov pytest-randomly
+      - name: Seeded order run A (seed 24601)
+        run: |
+          set +e
+          pytest -q -p randomly --randomly-seed=24601 > /tmp/edge_a.log 2>&1
+          echo $? > /tmp/edge_a.exit
+      - name: Seeded order run B (seed 90210)
+        run: |
+          set +e
+          pytest -q -p randomly --randomly-seed=90210 > /tmp/edge_b.log 2>&1
+          echo $? > /tmp/edge_b.exit
+      - name: Real-uvicorn integration marks
+        run: |
+          set +e
+          pytest -q -m integration > /tmp/edge_int.log 2>&1
+          echo $? > /tmp/edge_int.exit
+      - name: Publish agent-edge report
+        if: always()
+        run: |
+          mkdir -p docs/agent-reports
+          {
+            echo "# agent-edge report (ordering + integration edges)"
+            echo
+            echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- seeded run A exit: $(cat /tmp/edge_a.exit), seeded run B exit: $(cat /tmp/edge_b.exit), integration exit: $(cat /tmp/edge_int.exit)"
+            echo
+            for f in /tmp/edge_a.log /tmp/edge_b.log /tmp/edge_int.log; do
+              echo "## $(basename $f)"
+              echo '```text'
+              grep -E '^FAILED|^ERROR' "$f" 2>/dev/null || true
+              tail -n 4 "$f" 2>/dev/null || true
+              echo '```'
+              if grep -qE '^FAILED|^ERROR' "$f" 2>/dev/null; then
+                echo "NECESSARY: order/integration edge exposed in $(basename $f) (see FAILED lines above)"
+              fi
+              echo
+            done
+          } > docs/agent-reports/agent-edge.md
+          git config user.name "crow-agent-squad"
+          git config user.email "crow-agent-squad@users.noreply.github.com"
+          git pull --rebase origin main
+          git add docs/agent-reports/agent-edge.md
+          git diff --cached --quiet || (git commit -m "agent-edge report" && git push)
+  agent-robust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env: { AVRONE_LLM_MODE: mock, AVRONE_RUNNER: local }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" pytest-cov hypothesis
+      - name: Falsification campaign
+        run: |
+          set +e
+          pytest -q tools/agent_robust_fuzz.py > /tmp/robust.log 2>&1
+          echo $? > /tmp/robust.exit
+      - name: Publish agent-robust report
+        if: always()
+        run: |
+          mkdir -p docs/agent-reports
+          {
+            echo "# agent-robust report (hypothesis falsification campaign)"
+            echo
+            echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- campaign exit: $(cat /tmp/robust.exit) (nonzero = at least one contract falsified: a DISCOVERY)"
+            echo
+            echo '```text'
+            grep -E "^Falsifying|^FAILED|^ERROR|assert" /tmp/robust.log 2>/dev/null | head -n 80 || true
+            tail -n 8 /tmp/robust.log 2>/dev/null || true
+            echo '```'
+            if [ "$(cat /tmp/robust.exit)" != "0" ]; then
+              echo "NECESSARY: agent-robust falsified a pure contract (see falsifying examples above); fix the implementation or document the bound"
+            fi
+          } > docs/agent-reports/agent-robust.md
+          git config user.name "crow-agent-squad"
+          git config user.email "crow-agent-squad@users.noreply.github.com"
+          git pull --rebase origin main
+          git add docs/agent-reports/agent-robust.md
+          git diff --cached --quiet || (git commit -m "agent-robust report" && git push)
+  agent-collusion:
+    needs: [agent-edge, agent-robust]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - name: Collude
+        run: |
+          python3 - <<'PY'
+          import glob, os
+          reports = sorted(glob.glob("docs/agent-reports/*.md"))
+          lines = ["# Agent collusion synthesis", "", "Cross-references of the squad's discoveries; drives the long-horizon implementation.", ""]
+          nec = []
+          for p in reports:
+              name = os.path.basename(p)[:-3]
+              txt = open(p, encoding="utf-8").read()
+              exits = [l for l in txt.splitlines() if l.startswith("- ") and "exit" in l]
+              lines.append("## " + name)
+              lines.extend(exits)
+              lines.append("")
+              for l in txt.splitlines():
+                  if l.strip().startswith("NECESSARY:"):
+                      nec.append((name, l.strip()))
+          lines.append("## Necessary changes (collated)")
+          lines.append("")
+          if nec:
+              for src, n in nec:
+                  lines.append("- [" + src + "] " + n[len("NECESSARY:"):].strip())
+          else:
+              lines.append("- none this campaign: every agent came back clean")
+          lines.append("")
+          lines.append("Next: the lead implements the collated necessary changes coherently, one PR per concern, re-running this campaign after each.")
+          os.makedirs("docs", exist_ok=True)
+          open("docs/agent-collusion.md", "w", encoding="utf-8").write("\n".join(lines) + "\n")
+          PY
+      - name: Publish collusion
+        if: always()
+        run: |
+          git config user.name "crow-agent-squad"
+          git config user.email "crow-agent-squad@users.noreply.github.com"
+          git pull --rebase origin main
+          git add docs/agent-collusion.md
+          git diff --cached --quiet || (git commit -m "agent collusion synthesis" && git push)

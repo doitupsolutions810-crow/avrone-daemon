@@ -144,6 +144,14 @@ class PlatformEventV1Tests(unittest.TestCase):
         with self.assertRaisesRegex(PlatformEventError, "event type"):
             validate_avrone_i2_event(inner)
         inner = self.i2_event()
+        inner["event_type"] = []
+        with self.assertRaisesRegex(PlatformEventError, "event type"):
+            validate_avrone_i2_event(inner)
+        inner = self.i2_event()
+        inner["data_classification"] = {"label": "internal"}
+        with self.assertRaisesRegex(PlatformEventError, "classification"):
+            validate_avrone_i2_event(inner)
+        inner = self.i2_event()
         inner["occurred_at"] = "2026-12-02T10:00:00"
         with self.assertRaisesRegex(PlatformEventError, "timezone"):
             validate_avrone_i2_event(inner)

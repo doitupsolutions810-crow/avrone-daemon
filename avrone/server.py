@@ -166,6 +166,22 @@ def require_local(request: Request, token: str | None) -> None:
                                  "(AVRONE_PUBLIC_ACCESS=loopback|admin|all).")
 
 
+def require_chat_access(
+    request: Request,
+    admin_token: str | None,
+    bridge_token: str | None,
+) -> None:
+    """Allow loopback/admin callers or the dedicated chat-only service credential.
+
+    AVRONE_BRIDGE_TOKEN is intentionally not accepted by require_admin and
+    cannot authorize terminal, checkpoint, fleet, or other administrative APIs.
+    """
+    expected = settings.bridge_token
+    if expected and len(expected) >= 16 and token_eq(bridge_token, expected):
+        return
+    require_local(request, admin_token)
+
+
 DEFAULT_MAX_BACKGROUND_RUNS = 32
 HARD_MAX_BACKGROUND_RUNS = 1024
 DEFAULT_MAX_MESSAGE_CHARS = 200_000
@@ -391,6 +407,7 @@ async def status():
         "max_parallel": settings.max_parallel,
         "tools": len(c.tools.names()),
         "admin_enabled": bool(settings.admin_token),
+        "bridge_enabled": len(settings.bridge_token) >= 16,
         "agents": c.active,
         "codex": c.codex.health() if hasattr(c.codex, "health") else None,
         "boot": BOOT_ID,
@@ -456,8 +473,13 @@ def _open_checkpoint(cid_raw: str, task: str, mode: str):
 
 
 @app.post("/api/chat")
-async def chat(body: ChatIn, request: Request, x_admin_token: str | None = Header(default=None)):
-    require_local(request, x_admin_token)
+async def chat(
+    body: ChatIn,
+    request: Request,
+    x_admin_token: str | None = Header(default=None),
+    x_avrone_bridge_token: str | None = Header(default=None),
+):
+    require_chat_access(request, x_admin_token, x_avrone_bridge_token)
     c = core()
     limit = max_message_chars()
     if len(body.message) > limit or len(body.first_answer or "") > limit:

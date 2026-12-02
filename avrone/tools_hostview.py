@@ -7,8 +7,8 @@ Both read-only, own process tree / own app only, bounded output.
         AVRONE_PROC_LONG_S (default 600). Never shows environment variables or other users' processes.
 
     api_surface {}
-        This node's HTTP routes with their auth class (public, admin token, fleet-signed), plus
-        whether admin and fleet are actually enabled right now. Lets a squad reason about what a
+        This node's HTTP routes with their auth class (public, local, bridge-scoped, admin token,
+        fleet-signed), plus whether admin, bridge and fleet are actually enabled right now. Lets a squad reason about what a
         peer or a browser can reach without probing it.
 """
 from __future__ import annotations
@@ -174,6 +174,8 @@ def _auth_class(fn: Any) -> str:
         return "unknown"
     if "_gateway(request" in src or "_verified(request" in src:
         return "fleet-signed"
+    if "require_chat_access(" in src:
+        return "bridge-scoped"  # dedicated service token; never anonymous remote access
     if "require_blackboard_admin(" in src or "require_admin(" in src:
         return "admin"
     if "require_local(" in src or "caller_allowed(" in src:
@@ -319,7 +321,7 @@ HOSTVIEW_TOOLS = [
     Tool("proc_status", "read-only: child processes of this AVRONE node (pid, state, age, RSS, command); "
          "flags long-running ones and zombies. Own process tree only, never env vars.",
          '{"all"?: bool}', t_proc_status, source="builtin", schema={"optional": {"all": "bool"}}),
-    Tool("api_surface", "read-only: this node's HTTP routes and who can call each (public/admin/fleet-signed), "
+    Tool("api_surface", "read-only: this node's HTTP routes and who can call each (public/local/bridge-scoped/admin/fleet-signed), "
          "and whether admin and fleet are enabled.", "{}", t_api_surface, source="builtin", schema={}),
     Tool("exposure_check", "read-only: is this node safe to expose? bind address, AVRONE_PUBLIC_ACCESS, token "
          "strength (never values), and which routes a remote caller reaches with no token.",

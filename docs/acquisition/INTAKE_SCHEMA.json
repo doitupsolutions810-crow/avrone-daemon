@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AVRONE Acquisition Intake",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["opportunity_id", "source", "applicant_pathway", "status", "fulfillment_preference", "approval_gates"],
+  "properties": {
+    "opportunity_id": {"type": "string", "minLength": 1},
+    "source": {"type": "object", "required": ["name", "url", "source_type", "checked_at"], "properties": {
+      "name": {"type": "string"}, "url": {"type": "string", "format": "uri"},
+      "source_type": {"enum": ["official_program", "official_auction", "partner_inquiry", "reseller", "referral"]},
+      "checked_at": {"type": "string", "format": "date-time"}, "evidence_note": {"type": "string"}
+    }},
+    "applicant_pathway": {"enum": ["individual", "eligible_partner_organization", "public_auction_buyer", "unknown"]},
+    "legal_applicant": {"type": ["object", "null"], "properties": {
+      "legal_name": {"type": "string"}, "entity_type": {"type": "string"},
+      "ein_reference": {"type": "string", "description": "Reference only; do not store full tax identifiers in public repositories."},
+      "authorized_signatory_confirmed": {"type": "boolean"}
+    }},
+    "eligibility": {"type": "object", "properties": {
+      "criteria_summary": {"type": "string"}, "evidence_required": {"type": "array", "items": {"type": "string"}},
+      "evidence_status": {"enum": ["not_requested", "not_disclosed", "missing", "provided_privately", "verified", "not_eligible", "unknown"]},
+      "verification_source": {"type": "string"}
+    }},
+    "equipment": {"type": "array", "items": {"type": "object", "required": ["category", "quantity"], "properties": {
+      "category": {"enum": ["laptop", "desktop", "server", "switch", "router", "phone", "tablet", "cpu", "gpu", "ram", "ssd", "storage_enclosure", "peripheral", "mixed_electronics", "other"]},
+      "quantity": {"type": "integer", "minimum": 1}, "make_model": {"type": "string"},
+      "condition": {"type": "string"}, "accessories": {"type": "array", "items": {"type": "string"}},
+      "asset_ids": {"type": "array", "items": {"type": "string"}}
+    }}},
+    "costs": {"type": "object", "properties": {
+      "currency": {"const": "USD"}, "price": {"type": "number", "minimum": 0},
+      "buyer_premium": {"type": "number", "minimum": 0}, "tax": {"type": "number", "minimum": 0},
+      "shipping": {"type": "number", "minimum": 0}, "other_fees": {"type": "number", "minimum": 0},
+      "total_estimate": {"type": "number", "minimum": 0}, "estimate_verified": {"type": "boolean"}
+    }},
+    "fulfillment_preference": {"enum": ["delivery", "pickup", "either"]},
+    "fulfillment": {"type": "object", "properties": {
+      "mode": {"enum": ["delivery", "pickup", "not_set"]}, "destination_region": {"type": "string", "default": "Flint, Michigan"},
+      "address_disclosure_authorized": {"type": "boolean", "default": false},
+      "carrier_or_pickup_contact": {"type": "string"}, "tracking_or_appointment_reference": {"type": "string"}
+    }},
+    "partner_agreement": {"type": ["object", "null"], "properties": {
+      "partner_legal_name": {"type": "string"}, "written_agreement_url": {"type": "string", "format": "uri"},
+      "asset_custody_defined": {"type": "boolean"}, "beneficiary_scope_defined": {"type": "boolean"},
+      "data_security_defined": {"type": "boolean"}, "reporting_defined": {"type": "boolean"}
+    }},
+    "status": {"enum": ["lead_discovered", "eligibility_unverified", "eligibility_questions_sent", "partner_candidate", "partner_confirmed", "application_draft", "awaiting_user_approval", "submitted_by_authorized_user", "acknowledgement_received", "additional_information_requested", "waitlisted", "approved_allocation", "fulfillment_scheduled", "in_transit", "ready_for_pickup", "received_pending_inspection", "accepted_into_inventory", "rejected_or_returned", "closed_no_allocation"]},
+    "approval_gates": {"type": "object", "required": ["source_reviewed", "eligibility_verified", "partner_authority_verified", "application_reviewed", "submission_authorized", "cost_authorized", "destination_disclosure_authorized", "receipt_verified"], "properties": {
+      "source_reviewed": {"type": "boolean"}, "eligibility_verified": {"type": "boolean"},
+      "partner_authority_verified": {"type": "boolean"}, "application_reviewed": {"type": "boolean"},
+      "submission_authorized": {"type": "boolean"}, "cost_authorized": {"type": "boolean"},
+      "destination_disclosure_authorized": {"type": "boolean"}, "receipt_verified": {"type": "boolean"}
+    }},
+    "audit": {"type": "array", "items": {"type": "object", "required": ["at", "event", "actor"], "properties": {
+      "at": {"type": "string", "format": "date-time"}, "event": {"type": "string"},
+      "actor": {"type": "string"}, "evidence_url": {"type": "string", "format": "uri"}
+    }}}
+  }
+}

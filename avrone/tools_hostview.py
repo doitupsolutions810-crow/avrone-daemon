@@ -8,7 +8,7 @@ Both read-only, own process tree / own app only, bounded output.
 
     api_surface {}
         This node's HTTP routes with their auth class (public, local, bridge-scoped, admin token,
-        fleet-signed), plus whether admin, bridge and fleet are actually enabled right now. Lets a squad reason about what a
+        fleet-signed), plus whether admin and fleet are actually enabled right now. Lets a squad reason about what a
         peer or a browser can reach without probing it.
 """
 from __future__ import annotations
@@ -195,6 +195,7 @@ def api_surface() -> dict[str, Any]:
         routes.append({"path": path, "methods": methods, "auth": _auth_class(getattr(r, "endpoint", None))})
     return {"routes": sorted(routes, key=lambda x: x["path"]),
             "admin_enabled": bool(getattr(server.settings, "admin_token", None)),
+            "bridge_enabled": len(getattr(server.settings, "bridge_token", "") or "") >= 16,
             "access_policy": server.access_policy(),
             # round 82: "  " counted as fleet ON, though fleet.clean_token makes it "" (fleet off)
             "fleet_enabled": bool(_fleet_token())}
@@ -210,6 +211,7 @@ async def t_api_surface(ctx: "AgentContext", args: dict[str, Any]) -> str:
         by[r["auth"]] = by.get(r["auth"], 0) + 1
     lines = [f"api_surface: {len(a['routes'])} route(s); " + ", ".join(f"{k}={v}" for k, v in sorted(by.items())),
              f"admin token {'SET' if a['admin_enabled'] else 'unset (admin routes answer 403)'}; "
+             f"bridge credential {'enabled' if a['bridge_enabled'] else 'disabled'}; "
              f"fleet {'ON' if a['fleet_enabled'] else 'off (signed routes refuse)'}; "
              f"AVRONE_PUBLIC_ACCESS={a.get('access_policy', '?')}"]
     for r in a["routes"]:
@@ -322,7 +324,7 @@ HOSTVIEW_TOOLS = [
          "flags long-running ones and zombies. Own process tree only, never env vars.",
          '{"all"?: bool}', t_proc_status, source="builtin", schema={"optional": {"all": "bool"}}),
     Tool("api_surface", "read-only: this node's HTTP routes and who can call each (public/local/bridge-scoped/admin/fleet-signed), "
-         "and whether admin and fleet are enabled.", "{}", t_api_surface, source="builtin", schema={}),
+         "and whether admin, bridge and fleet credentials are enabled.", "{}", t_api_surface, source="builtin", schema={}),
     Tool("exposure_check", "read-only: is this node safe to expose? bind address, AVRONE_PUBLIC_ACCESS, token "
          "strength (never values), and which routes a remote caller reaches with no token.",
          "{}", t_exposure_check, source="builtin", schema={}),

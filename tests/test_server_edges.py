@@ -457,6 +457,7 @@ def test_chat_bridge_credential_is_scoped_to_chat_only(client, monkeypatch):
 
     monkeypatch.setattr(server.settings, "bridge_token", "bridge-secret-32-bytes-long")
     monkeypatch.setattr(server.settings, "admin_token", "admin-secret-32-bytes-long")
+    assert client.get("/api/status").json()["bridge_enabled"] is True
 
     def deny_local(_request, _token):
         raise HTTPException(403, "remote caller requires the bridge credential")
@@ -509,6 +510,7 @@ def test_short_chat_bridge_token_fails_closed(client, monkeypatch):
     from avrone import server
 
     monkeypatch.setattr(server.settings, "bridge_token", "weak")
+    assert client.get("/api/status").json()["bridge_enabled"] is False
     def deny_local(_request, _token):
         raise HTTPException(403, "remote caller denied")
     monkeypatch.setattr(server, "require_local", deny_local)

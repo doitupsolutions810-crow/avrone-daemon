@@ -82,3 +82,33 @@ consumer must independently check local authorization and capability
 attenuation, claim the durable inbox row under a lease/transaction, and record
 an outcome before acknowledging downstream side effects. `DENY` and `HOLD`
 events can be retained for audit but cannot start work.
+
+## Lease-based consumer and durable outcome
+
+Inbox schema v2 adds `state`, `lease_owner`, a random `lease_token`,
+`lease_until`, `attempts`, `next_attempt_at`, `last_error`,
+`receipt_json`, and `completed_at`. Existing v1 inbox databases are
+migrated transactionally while preserving first-seen rows and delivery counts.
+
+`claim_next(worker_id)` atomically leases the oldest due `ALLOW` event.
+`DENY` and `HOLD` rows are recorded as terminal audit states and can never
+be claimed. A lease can be reclaimed after expiry. Every claim receives a new
+unpredictable token; completion, rejection, and failure updates must present
+the currently active token and an unexpired lease. A stale worker therefore
+cannot overwrite the outcome written by a newer lease owner.
+
+`PlatformEventConsumer` is a separate adapter around the inbox. It asks an
+injected local policy function to authorize the action/resource and return
+the capabilities granted by the receiver. The event's requested capabilities
+must be a subset of that local grant before the executor is called. Policy
+denials are durably recorded as `denied`; transient policy or execution
+errors return the row to `pending` with a retry time; successful execution
+stores a bounded JSON receipt and marks the row `completed`.
+
+Delivery semantics are **at-least-once**, not exactly-once. An executor may
+perform an external side effect and then crash before its receipt is committed.
+The executor must therefore use the stable `(issuer, idempotency_key)` value
+provided by the consumer for downstream deduplication, or commit its side
+effect and receipt together in a downstream transactional outbox/inbox. A lease
+prevents concurrent ownership of one live attempt; it cannot make an arbitrary
+remote side effect atomic with SQLite.

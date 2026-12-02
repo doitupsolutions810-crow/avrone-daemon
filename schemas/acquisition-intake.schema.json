@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avrone.example/schemas/acquisition-intake.schema.json",
+  "title": "AVRONE Acquisition Intake",
+  "description": "Privacy-minimizing discovery-stage intake. Sensitive eligibility documents, credentials, payment data, and full street addresses are intentionally excluded.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "route",
+    "projectSummary",
+    "equipmentNeeds",
+    "serviceArea",
+    "fulfillmentPreference",
+    "eligibilityDisclosurePreference",
+    "consent"
+  ],
+  "properties": {
+    "route": {
+      "type": "string",
+      "enum": [
+        "individual",
+        "partner_seeking",
+        "organization_applicant",
+        "surplus_purchase"
+      ]
+    },
+    "projectName": {
+      "type": "string",
+      "maxLength": 120
+    },
+    "projectSummary": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 4000
+    },
+    "equipmentNeeds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "category",
+          "priority"
+        ],
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "laptop",
+              "desktop",
+              "server",
+              "switch",
+              "router",
+              "wireless_access_point",
+              "phone",
+              "tablet",
+              "cpu",
+              "gpu",
+              "ram",
+              "ssd",
+              "storage_enclosure",
+              "ups",
+              "peripherals",
+              "mixed_electronics"
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "normal",
+              "opportunistic"
+            ]
+          },
+          "quantityMinimum": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "quantityTarget": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "minimumSpecification": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "conditionAccepted": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "working",
+                "refurbishable",
+                "parts_only"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "serviceArea": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "city",
+        "state",
+        "country"
+      ],
+      "properties": {
+        "city": {
+          "type": "string",
+          "const": "Flint"
+        },
+        "state": {
+          "type": "string",
+          "const": "Michigan"
+        },
+        "postalCode": {
+          "type": "string",
+          "pattern": "^[0-9]{5}(?:-[0-9]{4})?$"
+        },
+        "country": {
+          "type": "string",
+          "const": "United States"
+        }
+      }
+    },
+    "fulfillmentPreference": {
+      "type": "string",
+      "enum": [
+        "delivery",
+        "pickup",
+        "both"
+      ]
+    },
+    "eligibilityDisclosurePreference": {
+      "type": "string",
+      "enum": [
+        "disclose_now",
+        "prefer_not_to_disclose",
+        "not_applicable"
+      ]
+    },
+    "organizationPartner": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "seeking",
+            "identified_not_confirmed",
+            "confirmed_in_writing"
+          ]
+        },
+        "legalName": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "organizationType": {
+          "type": "string",
+          "enum": [
+            "nonprofit",
+            "school",
+            "public_agency",
+            "community_organization",
+            "other",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "consent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "storeCaseMetadata",
+        "contactNamedPartners"
+      ],
+      "properties": {
+        "storeCaseMetadata": {
+          "type": "boolean"
+        },
+        "contactNamedPartners": {
+          "type": "boolean"
+        },
+        "consentedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "consentVersion": {
+          "type": "string",
+          "maxLength": 80
+        }
+      }
+    }
+  }
+}

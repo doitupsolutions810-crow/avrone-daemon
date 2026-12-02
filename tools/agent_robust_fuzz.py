@@ -87,7 +87,18 @@ def test_runs_to_detect_detects_at_alpha(p, a):
     n = gs.runs_to_detect(p, a)
     assert n is not None and n >= 1
     # alpha is the MISS probability: after n runs the miss chance is (1-p)^n <= alpha
-    assert 1 - (1 - p) ** n >= (1 - a) - 1e-9
+    # Use the stable complement: 1 - (1-p)**n loses significant digits when p is rare.
+    detected = -math.expm1(n * math.log1p(-p))
+    assert detected >= (1 - a) - 1e-12
+    if n > 1:
+        prior = -math.expm1((n - 1) * math.log1p(-p))
+        assert prior < (1 - a) + 1e-12
+
+
+def test_runs_to_detect_tiny_probability_regression():
+    # The original direct-power oracle loses ~1e-8 here even though the stable
+    # probability is above 0.5. The chosen run count is the conservative ceiling.
+    assert gs.runs_to_detect(1e-9, 0.5) == 693147181
 
 
 @given(p1=p_open, p2=p_open)

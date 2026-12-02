@@ -81,7 +81,7 @@ Avrone/
 │   ├── memstore.py              Durable per-agent memory namespaces (Eternal CodeX memory store).
 │   ├── netdiag.py               Network diagnostics for AVRONE agents: real, bounded, from AVRONE's own host.
 │   ├── osint.py                 OSINT aggregation (v0.11): data-driven profiles from the bounded recon tools.
-│   ├── platform_event_consumer.py  Lease-based AVRONE platform event consumer.
+│   ├── platform_event_consumer.py Lease-based AVRONE platform event consumer.
 │   ├── platform_event_inbox.py  Durable replay-safe inbox for authenticated AVRONE platform events.
 │   ├── platform_event_v1.py     Crow platform event v1 verifier for Avrone Daemon.
 │   ├── plugins.py               Plugin system.

@@ -370,23 +370,62 @@ class TrialStore:
         )
         for suffix in ("-wal", "-shm", "-journal"):
             sidecar = Path(str(self.path) + suffix)
-            try:
-                info = sidecar.lstat()
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
+            # SQLite's last-closer can unlink/recreate WAL and SHM while another
+            # initializer is sampling them. A pathname lstat can observe the
+            # old inode after unlink has started (including transient nlink=0).
+            # Re-sample only when the path's identity/type/link-count changed;
+            # a stable symlink, special file, hardlink, or wrong owner still
+            # fails closed. The final _assert_sidecar_files validates any
+            # replacement that appeared while the old inode was being secured.
+            for _attempt in range(3):
+                try:
+                    info = sidecar.lstat()
+                except FileNotFoundError:
+                    break
+                except OSError as exc:
+                    raise TrialStoreError(
+                        "trial database sidecar cannot be inspected"
+                    ) from exc
+
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    try:
+                        current = sidecar.lstat()
+                    except FileNotFoundError:
+                        continue
+                    if (
+                        (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino)
+                        or current.st_mode != info.st_mode
+                        or current.st_nlink != info.st_nlink
+                    ):
+                        continue
+                    raise TrialStoreError(
+                        "trial database sidecar must be a regular single-link file"
+                    )
+
+                try:
+                    self._assert_file_owner(info, "trial database sidecar")
+                    self._make_verified_file_private(
+                        sidecar, (info.st_dev, info.st_ino), "trial database sidecar",
+                        allow_missing=True,
+                    )
+                except TrialStoreError:
+                    try:
+                        current = sidecar.lstat()
+                    except FileNotFoundError:
+                        continue
+                    if (
+                        (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino)
+                        or current.st_mode != info.st_mode
+                        or current.st_nlink != info.st_nlink
+                    ):
+                        continue
+                    raise
+                break
+            else:
                 raise TrialStoreError(
-                    "trial database sidecar cannot be inspected"
-                ) from exc
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise TrialStoreError(
-                    "trial database sidecar must be a regular single-link file"
+                    "trial database sidecar changed repeatedly during pre-open validation: "
+                    + suffix
                 )
-            self._assert_file_owner(info, "trial database sidecar")
-            self._make_verified_file_private(
-                sidecar, (info.st_dev, info.st_ino), "trial database sidecar",
-                allow_missing=True,
-            )
         self._assert_sidecar_files(require_private=True)
 
     def _create_private_database_once(self) -> tuple[int, int] | None:

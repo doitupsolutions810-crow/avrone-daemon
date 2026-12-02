@@ -41,6 +41,15 @@ Grok Bot's `AVRONE_BRIDGE_TOKEN`. The credential is accepted only on
 `POST /api/chat`; it does not authorize terminal, checkpoint, fleet, or other
 admin routes. Keep `AVRONE_ADMIN_TOKEN` separate. The Compose default is
 `AVRONE_PUBLIC_ACCESS=loopback`; do not set `all` just to make the bridge work.
+
+Grok and Avrone run in separate Compose projects, so attach only those two
+services to one **internal external Docker network**. The Grok Bot helper
+`scripts/setup-avrone-bridge.sh ../avrone-daemon` creates/verifies that network,
+synchronizes a random 32-byte chat credential into both private `.env` files,
+and sets Grok's URL to `http://avrone:8710`. The Avrone API remains published
+to the host on loopback; container-to-container calls do not use
+`host.docker.internal` or expose the API to the LAN. The network must be
+created before either Compose project starts.
 | Backend environment hosting so agents can install resources | Sovereign OS runner, `shell` tool |
 | Long-term artifacts, Docker, network, real terminal | `background: true` runs, Docker runner, `fetch`, `shell` |
 | HUD display for hosted environments | HUD tab: live agent tree, current tool, status |

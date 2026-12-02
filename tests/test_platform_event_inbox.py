@@ -148,17 +148,17 @@ def test_reused_idempotency_key_with_different_payload_is_audited_conflict(tmp_p
     assert inbox.conflict_count() == 1
 
 
-def test_deny_and_hold_decisions_are_recorded_but_never_dispatched(tmp_path):
+@pytest.mark.parametrize("decision", ["DENY", "HOLD"])
+def test_non_allow_decisions_are_recorded_but_never_dispatched(tmp_path, decision):
     inbox, private, key_id, trusted, _ = make_harness(tmp_path)
-    event = signed_event(private, key_id, decision="DENY")
+    event = signed_event(private, key_id, decision=decision)
 
     result = receive(inbox, event, trusted)
 
     assert result["status"] == "accepted"
-    assert result["decision"] == "DENY"
+    assert result["decision"] == decision
     assert not hasattr(inbox, "dispatch")
     assert not hasattr(inbox, "execute")
-
 
 def test_invalid_signature_audience_and_expiry_are_rejected_before_write(tmp_path):
     inbox, private, key_id, trusted, _ = make_harness(tmp_path)

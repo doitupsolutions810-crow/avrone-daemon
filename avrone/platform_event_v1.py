@@ -294,9 +294,11 @@ def validate_avrone_i2_event(value: Any) -> dict[str, Any]:
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise PlatformEventError("AVRONE-I2 occurred_at must include a timezone")
 
-    if value["event_type"] not in AVRONE_I2_EVENT_TYPES:
+    event_type = value["event_type"]
+    if not isinstance(event_type, str) or event_type not in AVRONE_I2_EVENT_TYPES:
         raise PlatformEventError("unsupported AVRONE-I2 event type")
-    if value["data_classification"] not in {"public", "internal"}:
+    classification = value["data_classification"]
+    if not isinstance(classification, str) or classification not in {"public", "internal"}:
         raise PlatformEventError("AVRONE-I2 classification must be public or internal")
     if not isinstance(value["payload"], dict):
         raise PlatformEventError("AVRONE-I2 data payload must be an object")

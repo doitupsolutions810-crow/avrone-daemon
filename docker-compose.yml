@@ -23,6 +23,7 @@ services:
     init: true                       # reap the subprocesses agents spawn
     user: "${AVRONE_UID:-1000}:${AVRONE_GID:-1000}"
     group_add: ["${DOCKER_GID:-999}"]
+    networks: [default, avrone-grok-bridge]
     ports: ["${AVRONE_PUBLISH_ADDR:-127.0.0.1}:${AVRONE_PUBLISH_PORT:-8710}:8710"]
     env_file: .env
     environment:
@@ -44,3 +45,8 @@ services:
     cap_drop: [ALL]                  # nothing needs caps: port 8710 > 1024, non-root user
     # cap_add: [NET_RAW]             # only if you want mtr/raw-socket traceroute in local-runner mode
     security_opt: ["no-new-privileges:true"]
+
+networks:
+  avrone-grok-bridge:
+    name: ${AVRONE_BRIDGE_NETWORK:-avrone-grok-bridge}
+    external: true

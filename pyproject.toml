@@ -3,7 +3,7 @@ name = "avrone"
 version = "0.161.0"
 description = "AVRONE: self-hosted multi-agent chat and search with Grok Heavy style orchestration, built on OpenClaw"
 requires-python = ">=3.11"
-dependencies = ["fastapi>=0.162", "uvicorn[standard]>=0.54", "httpx>=0.28.1"]
+dependencies = ["fastapi>=0.162", "uvicorn[standard]>=0.54", "httpx>=0.28.1", "cryptography>=42"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio", "pillow>=10"]

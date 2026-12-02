@@ -248,8 +248,8 @@ def replay_key(envelope: Mapping[str, Any]) -> str:
     return hashlib.sha256((issuer + "\0" + key).encode("utf-8")).hexdigest()
 
 
-AVRONE_I2_SCHEMA = "avrone-i2.event/v1"
-AVRONE_I2_EVENT_TYPES = frozenset({
+I2_SCHEMA = "avrone-i2.event/v1"
+I2_EVENT_TYPES = frozenset({
     "research.task.created",
     "research.source.captured",
     "research.claim.proposed",
@@ -262,7 +262,7 @@ AVRONE_I2_EVENT_TYPES = frozenset({
     "policy.decision",
     "market.price.observed",
 })
-AVRONE_I2_FIELDS = frozenset({
+I2_FIELDS = frozenset({
     "schema", "event_id", "occurred_at", "task_id", "producer",
     "correlation_id", "event_type", "data_classification", "payload",
 })
@@ -274,9 +274,9 @@ def validate_avrone_i2_event(value: Any) -> dict[str, Any]:
     This mirrors Crow OS's avrone-i2.event/v1 shape. It validates data only;
     it never grants a capability or executes an event.
     """
-    if not isinstance(value, dict) or set(value) != AVRONE_I2_FIELDS:
+    if not isinstance(value, dict) or set(value) != I2_FIELDS:
         raise PlatformEventError("AVRONE-I2 payload fields do not match schema v1")
-    if value["schema"] != AVRONE_I2_SCHEMA:
+    if value["schema"] != I2_SCHEMA:
         raise PlatformEventError("unsupported AVRONE-I2 event schema")
 
     for field in ("event_id", "task_id", "producer", "correlation_id"):
@@ -295,7 +295,7 @@ def validate_avrone_i2_event(value: Any) -> dict[str, Any]:
         raise PlatformEventError("AVRONE-I2 occurred_at must include a timezone")
 
     event_type = value["event_type"]
-    if not isinstance(event_type, str) or event_type not in AVRONE_I2_EVENT_TYPES:
+    if not isinstance(event_type, str) or event_type not in I2_EVENT_TYPES:
         raise PlatformEventError("unsupported AVRONE-I2 event type")
     classification = value["data_classification"]
     if not isinstance(classification, str) or classification not in {"public", "internal"}:

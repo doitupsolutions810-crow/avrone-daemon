@@ -2,6 +2,7 @@ name: Agent squad campaign
 on:
   push:
     branches: [main]
+  pull_request:
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:

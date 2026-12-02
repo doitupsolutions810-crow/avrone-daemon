@@ -24,7 +24,7 @@ def test_registered_and_api_surface_shows_local():
     register_extra_tools(r)
     assert r.get("exposure_check")
     out = run(hv.t_api_surface(None, {}))
-    assert "POST /api/chat [local]" in out and "WS /ws/events [local]" in out
+    assert "POST /api/chat [bridge-scoped]" in out and "WS /ws/events [local]" in out
     assert "AVRONE_PUBLIC_ACCESS=loopback" in out
 
 
@@ -38,7 +38,9 @@ def test_exposed_open_is_at_risk(monkeypatch):
     monkeypatch.setenv("AVRONE_HOST", "0.0.0.0")
     monkeypatch.setenv("AVRONE_PUBLIC_ACCESS", "all")
     out = run(hv.t_exposure_check(None, {}))
-    assert out.startswith("exposure_check: AT RISK") and "POST /api/chat" in out and "WS /ws/events" in out
+    assert out.startswith("exposure_check: AT RISK") and "WS /ws/events" in out
+    # The bridge credential is not an anonymous/public route, even under policy=all.
+    assert "POST /api/chat" not in out
 
 
 def test_exposed_guarded(monkeypatch):

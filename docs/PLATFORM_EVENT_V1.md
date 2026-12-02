@@ -55,3 +55,30 @@ The outer issuance and expiry timestamps are transport-security timestamps;
 `occurred_at` remains the domain-event time. A successful verification is
 still only authentication and structural validation. It does not create a
 durable inbox receipt, authorize a capability, or dispatch work.
+
+## Durable receiver inbox
+
+`avrone.platform_event_inbox.PlatformEventInbox` is the receiver-side
+admission boundary. Its `receive()` method verifies the Ed25519 transport
+envelope and the embedded AVRONE-I2 domain event before opening a write
+transaction. It then uses a private SQLite database (directory mode 0700,
+database mode 0600) and `BEGIN IMMEDIATE` to serialize concurrent deliveries.
+
+The replay key is the pair `(issuer, idempotency_key)`. A first valid delivery
+is stored as `accepted`. The same logical event is stored once and subsequent
+deliveries return `duplicate` while incrementing the delivery count. A sender
+that reuses the same issuer/key for different signed logical content creates
+an audit record in `platform_event_conflicts` and receives an
+`InboxConflict`; the original first-seen event is not replaced.
+
+Transport issue/expiry timestamps and signature bytes are excluded from the
+logical identity digest, so a legitimate retry can be re-signed or re-issued
+without becoming a false conflict. Domain identity, action/resource,
+capabilities, decision, evidence and payload remain bound into the digest.
+
+This component is intentionally admission-only. It has no dispatch or execute
+method. Even an `ALLOW` decision is not sufficient to run work: a later
+consumer must independently check local authorization and capability
+attenuation, claim the durable inbox row under a lease/transaction, and record
+an outcome before acknowledging downstream side effects. `DENY` and `HOLD`
+events can be retained for audit but cannot start work.

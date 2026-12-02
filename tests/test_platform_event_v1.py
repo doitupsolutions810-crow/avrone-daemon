@@ -13,6 +13,8 @@ from avrone.platform_event_v1 import (
     capabilities_are_attenuated,
     replay_key,
     verify_platform_event,
+    verify_avrone_i2_event,
+    validate_avrone_i2_event,
 )
 
 
@@ -80,6 +82,71 @@ class PlatformEventV1Tests(unittest.TestCase):
         verified = self.verify(event)
         self.assertEqual(verified["event_id"], "evt-1")
         self.assertEqual(verified["decision"], "ALLOW")
+
+    def i2_event(self):
+        from datetime import datetime, timezone
+        return {
+            "schema": "avrone-i2.event/v1",
+            "event_id": "evt-i2-1",
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+            "task_id": "task-1",
+            "producer": "agent-7",
+            "correlation_id": "trace-i2-1",
+            "event_type": "research.source.captured",
+            "data_classification": "public",
+            "payload": {"source_id": "src-1", "sha256": "a" * 64},
+        }
+
+    def signed_i2(self, inner=None):
+        inner = self.i2_event() if inner is None else dict(inner)
+        body = dict(
+            self.body,
+            event_id=inner["event_id"],
+            trace_id=inner["correlation_id"],
+            idempotency_key=inner["task_id"] + ":" + inner["event_id"],
+            actor=inner["producer"],
+            action=inner["event_type"],
+            resource="task:" + inner["task_id"],
+            payload=inner,
+        )
+        body["payload_sha256"] = hashlib.sha256(
+            canonical_event_bytes(body["payload"])
+        ).hexdigest()
+        return self.signed(body)
+
+    def test_signed_platform_event_binds_avrone_i2_payload(self):
+        event = self.signed_i2()
+        verified = verify_avrone_i2_event(
+            event, trusted_keys=self.trusted,
+            expected_audience="avrone-daemon", now=self.now + 30,
+        )
+        self.assertEqual(verified["payload"]["schema"], "avrone-i2.event/v1")
+        self.assertEqual(verified["action"], "research.source.captured")
+
+    def test_i2_metadata_must_match_signed_outer_envelope(self):
+        event = self.signed_i2()
+        event["actor"] = "other-agent"
+        body = {key: value for key, value in event.items() if key != "signature"}
+        changed = self.signed(body)
+        with self.assertRaisesRegex(PlatformEventError, "actor does not match"):
+            verify_avrone_i2_event(
+                changed, trusted_keys=self.trusted,
+                expected_audience="avrone-daemon", now=self.now + 30,
+            )
+
+    def test_i2_rejects_extra_fields_types_and_naive_timestamps(self):
+        inner = self.i2_event()
+        inner["unexpected"] = "deny"
+        with self.assertRaisesRegex(PlatformEventError, "fields"):
+            validate_avrone_i2_event(inner)
+        inner = self.i2_event()
+        inner["event_type"] = "deployment.production"
+        with self.assertRaisesRegex(PlatformEventError, "event type"):
+            validate_avrone_i2_event(inner)
+        inner = self.i2_event()
+        inner["occurred_at"] = "2026-12-02T10:00:00"
+        with self.assertRaisesRegex(PlatformEventError, "timezone"):
+            validate_avrone_i2_event(inner)
 
     def test_untrusted_issuer_and_key_are_rejected(self):
         event = self.signed()

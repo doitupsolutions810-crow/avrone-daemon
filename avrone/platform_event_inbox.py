@@ -208,9 +208,9 @@ class PlatformEventInbox:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, self.SCHEMA_VERSION):
                 raise InboxError("unsupported inbox database schema version")
+            self._assert_schema(db)
             if version == 0:
                 db.execute("PRAGMA user_version=1")
-            self._assert_schema(db)
         except (sqlite3.Error, InboxError) as exc:
             if isinstance(exc, InboxError):
                 raise
@@ -267,9 +267,6 @@ class PlatformEventInbox:
                     break
         if not unique:
             raise InboxError("inbox issuer/idempotency unique constraint is missing")
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version != PlatformEventInbox.SCHEMA_VERSION:
-            raise InboxError("unsupported inbox database schema version")
 
     @staticmethod
     def _identity_material(event: Mapping[str, Any]) -> dict[str, Any]:

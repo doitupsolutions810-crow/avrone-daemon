@@ -93,9 +93,10 @@ migrated transactionally while preserving first-seen rows and delivery counts.
 `claim_next(worker_id)` atomically leases the oldest due `ALLOW` event.
 `DENY` and `HOLD` rows are recorded as terminal audit states and can never
 be claimed. A lease can be reclaimed after expiry. Every claim receives a new
-unpredictable token; completion, rejection, and failure updates must present
-the currently active token and an unexpired lease. A stale worker therefore
-cannot overwrite the outcome written by a newer lease owner.
+unpredictable token; completion, rejection, failure, and lease-renewal updates
+must present the currently active token and an unexpired lease. Long-running
+executors can call the lease-renewal callback supplied by the consumer. A stale
+worker therefore cannot renew or overwrite the outcome of a newer lease owner.
 
 `PlatformEventConsumer` is a separate adapter around the inbox. It asks an
 injected local policy function to authorize the action/resource and return

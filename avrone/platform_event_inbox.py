@@ -205,7 +205,11 @@ class PlatformEventInbox:
                     received_at REAL NOT NULL
                 )
             """)
-            db.execute("PRAGMA user_version=1")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, self.SCHEMA_VERSION):
+                raise InboxError("unsupported inbox database schema version")
+            if version == 0:
+                db.execute("PRAGMA user_version=1")
             self._assert_schema(db)
         except (sqlite3.Error, InboxError) as exc:
             if isinstance(exc, InboxError):
@@ -228,6 +232,22 @@ class PlatformEventInbox:
         ]
         if columns != expected:
             raise InboxError("inbox table schema does not match version 1")
+        actual_ddl = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='platform_event_inbox'"
+        ).fetchone()
+        expected_ddl = PlatformEventInbox._schema_sql().replace(
+            "CREATE TABLE IF NOT EXISTS", "CREATE TABLE", 1
+        )
+        if actual_ddl is None or " ".join(actual_ddl["sql"].split()) != " ".join(expected_ddl.split()):
+            raise InboxError("inbox table constraints do not match version 1")
+        conflict_columns = [
+            row["name"] for row in db.execute("PRAGMA table_info(platform_event_conflicts)")
+        ]
+        if conflict_columns != [
+            "conflict_id", "issuer", "idempotency_key", "stored_identity_sha256",
+            "incoming_identity_sha256", "incoming_envelope_sha256", "received_at",
+        ]:
+            raise InboxError("inbox conflict table schema does not match version 1")
         primary = [
             row for row in db.execute("PRAGMA table_info(platform_event_inbox)")
             if row["pk"]

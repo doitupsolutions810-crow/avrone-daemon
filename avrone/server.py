@@ -177,7 +177,7 @@ def require_chat_access(
     cannot authorize terminal, checkpoint, fleet, or other administrative APIs.
     """
     expected = settings.bridge_token
-    if expected and token_eq(bridge_token, expected):
+    if expected and len(expected) >= 16 and token_eq(bridge_token, expected):
         return
     require_local(request, admin_token)
 
@@ -407,6 +407,7 @@ async def status():
         "max_parallel": settings.max_parallel,
         "tools": len(c.tools.names()),
         "admin_enabled": bool(settings.admin_token),
+        "bridge_enabled": len(settings.bridge_token) >= 16,
         "agents": c.active,
         "codex": c.codex.health() if hasattr(c.codex, "health") else None,
         "boot": BOOT_ID,

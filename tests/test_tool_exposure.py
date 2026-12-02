@@ -26,6 +26,15 @@ def test_registered_and_api_surface_shows_local():
     out = run(hv.t_api_surface(None, {}))
     assert "POST /api/chat [bridge-scoped]" in out and "WS /ws/events [local]" in out
     assert "AVRONE_PUBLIC_ACCESS=loopback" in out
+    assert "bridge credential disabled" in out
+
+
+def test_bridge_credential_status_is_reported_without_leaking_value(monkeypatch):
+    secret = "bridge-secret-that-must-not-be-printed"
+    monkeypatch.setattr(server.settings, "bridge_token", secret)
+    out = run(hv.t_api_surface(None, {}))
+    assert "bridge credential enabled" in out
+    assert secret not in out
 
 
 def test_local_default():

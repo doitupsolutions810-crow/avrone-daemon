@@ -10,6 +10,7 @@ import hmac
 import json
 import re
 import time
+from datetime import datetime
 from collections.abc import Mapping
 from typing import Any
 
@@ -245,6 +246,95 @@ def replay_key(envelope: Mapping[str, Any]) -> str:
     issuer = _text(envelope.get("issuer"), "issuer")
     key = _text(envelope.get("idempotency_key"), "idempotency_key", limit=128)
     return hashlib.sha256((issuer + "\0" + key).encode("utf-8")).hexdigest()
+
+
+AVRONE_I2_SCHEMA = "avrone-i2.event/v1"
+AVRONE_I2_EVENT_TYPES = frozenset({
+    "research.task.created",
+    "research.source.captured",
+    "research.claim.proposed",
+    "research.claim.verified",
+    "research.claim.adjudicated",
+    "research.report.published",
+    "sandbox.run.started",
+    "sandbox.run.completed",
+    "sandbox.run.failed",
+    "policy.decision",
+    "market.price.observed",
+})
+AVRONE_I2_FIELDS = frozenset({
+    "schema", "event_id", "occurred_at", "task_id", "producer",
+    "correlation_id", "event_type", "data_classification", "payload",
+})
+
+
+def validate_avrone_i2_event(value: Any) -> dict[str, Any]:
+    """Validate the domain event nested inside a signed platform-event v1 envelope.
+
+    This mirrors Crow OS's avrone-i2.event/v1 shape. It validates data only;
+    it never grants a capability or executes an event.
+    """
+    if not isinstance(value, dict) or set(value) != AVRONE_I2_FIELDS:
+        raise PlatformEventError("AVRONE-I2 payload fields do not match schema v1")
+    if value["schema"] != AVRONE_I2_SCHEMA:
+        raise PlatformEventError("unsupported AVRONE-I2 event schema")
+
+    for field in ("event_id", "task_id", "producer", "correlation_id"):
+        identifier = _text(value[field], field, limit=128)
+        if not ID_RE.fullmatch(identifier):
+            raise PlatformEventError(f"invalid AVRONE-I2 {field}")
+
+    occurred_at = _text(value["occurred_at"], "occurred_at", limit=64)
+    try:
+        parsed = datetime.fromisoformat(
+            occurred_at[:-1] + "+00:00" if occurred_at.endswith("Z") else occurred_at
+        )
+    except ValueError:
+        raise PlatformEventError("AVRONE-I2 occurred_at must be ISO-8601") from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise PlatformEventError("AVRONE-I2 occurred_at must include a timezone")
+
+    if value["event_type"] not in AVRONE_I2_EVENT_TYPES:
+        raise PlatformEventError("unsupported AVRONE-I2 event type")
+    if value["data_classification"] not in {"public", "internal"}:
+        raise PlatformEventError("AVRONE-I2 classification must be public or internal")
+    if not isinstance(value["payload"], dict):
+        raise PlatformEventError("AVRONE-I2 data payload must be an object")
+    encoded = canonical_event_bytes(value["payload"])
+    if len(encoded) > MAX_PAYLOAD_BYTES:
+        raise PlatformEventError("AVRONE-I2 data payload exceeds size limit")
+    return dict(value)
+
+
+def verify_avrone_i2_event(
+    envelope: Mapping[str, Any],
+    *,
+    trusted_keys: Mapping[str, Mapping[str, str]],
+    expected_audience: str,
+    now: int | None = None,
+) -> dict[str, Any]:
+    """Verify the Ed25519 transport envelope and its embedded AVRONE-I2 event.
+
+    The outer event ID, trace, actor, action, resource and idempotency key are
+    bound to the corresponding inner event fields to prevent split identities.
+    """
+    verified = verify_platform_event(
+        envelope, trusted_keys=trusted_keys,
+        expected_audience=expected_audience, now=now,
+    )
+    inner = validate_avrone_i2_event(verified["payload"])
+    expected = {
+        "event_id": inner["event_id"],
+        "trace_id": inner["correlation_id"],
+        "actor": inner["producer"],
+        "action": inner["event_type"],
+        "resource": "task:" + inner["task_id"],
+        "idempotency_key": inner["task_id"] + ":" + inner["event_id"],
+    }
+    for field, value in expected.items():
+        if verified[field] != value:
+            raise PlatformEventError(f"platform envelope {field} does not match AVRONE-I2 payload")
+    return {**verified, "payload": inner}
 
 
 def capabilities_are_attenuated(

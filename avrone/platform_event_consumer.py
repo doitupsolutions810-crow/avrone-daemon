@@ -79,7 +79,7 @@ class PlatformEventConsumer:
                     inbox_id, lease_token, message, retryable=True,
                     retry_after=retry_after, now=now,
                 )
-                return {"status": "retry_scheduled", "inbox_id": inbox_id, **settled}
+                return {**settled, "status": "retry_scheduled", "inbox_id": inbox_id}
             except InboxLeaseLost:
                 return {"status": "lease_lost", "inbox_id": inbox_id}
 
@@ -136,6 +136,6 @@ class PlatformEventConsumer:
                     inbox_id, lease_token, message, retryable=True,
                     retry_after=retry_after, now=now,
                 )
-                return {"status": "retry_scheduled", "inbox_id": inbox_id, **settled}
+                return {**settled, "status": "retry_scheduled", "inbox_id": inbox_id}
             except InboxLeaseLost:
                 return {"status": "lease_lost", "inbox_id": inbox_id}

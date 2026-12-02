@@ -611,6 +611,48 @@ class PlatformEventInbox:
         finally:
             db.close()
 
+    def renew_lease(
+        self,
+        inbox_id: int,
+        lease_token: str,
+        *,
+        lease_seconds: float = 30.0,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """Extend a live lease; an expired or superseded token cannot revive it."""
+        if isinstance(inbox_id, bool) or not isinstance(inbox_id, int) or inbox_id <= 0:
+            raise InboxError("inbox_id must be a positive integer")
+        if not isinstance(lease_token, str) or not lease_token or len(lease_token) > 256:
+            raise InboxError("lease token is invalid")
+        duration = self._valid_timestamp(lease_seconds, "lease_seconds")
+        if not 1.0 <= duration <= 3600.0:
+            raise InboxError("lease_seconds must be between 1 and 3600")
+        stamp = time.time() if now is None else self._valid_timestamp(now, "now")
+        lease_until = stamp + duration
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            updated = db.execute(
+                """
+                UPDATE platform_event_inbox
+                SET lease_until=?
+                WHERE inbox_id=? AND state='leased'
+                  AND lease_token=? AND lease_until>?
+                """,
+                (lease_until, inbox_id, lease_token, stamp),
+            ).rowcount
+            if updated != 1:
+                db.rollback()
+                raise InboxLeaseLost("worker lease is missing, expired, or superseded")
+            db.commit()
+            return {"status": "leased", "inbox_id": inbox_id, "lease_until": lease_until}
+        except Exception:
+            if db.in_transaction:
+                db.rollback()
+            raise
+        finally:
+            db.close()
+
     def _settle_lease(
         self,
         inbox_id: int,

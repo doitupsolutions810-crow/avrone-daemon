@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
+import secrets
 import sqlite3
 import stat
 import time
@@ -40,7 +42,7 @@ class PlatformEventInbox:
     No method in this class dispatches events.
     """
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def __init__(self, path: str | os.PathLike[str]):
         self.path = Path(os.path.abspath(os.fspath(path)))
@@ -170,9 +172,9 @@ class PlatformEventInbox:
             raise InboxError("inbox database is unavailable") from exc
 
     @staticmethod
-    def _schema_sql() -> str:
+    def _schema_v1_sql() -> str:
         return """
-            CREATE TABLE IF NOT EXISTS platform_event_inbox (
+            CREATE TABLE platform_event_inbox (
                 inbox_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 issuer TEXT NOT NULL,
                 idempotency_key TEXT NOT NULL,
@@ -190,10 +192,109 @@ class PlatformEventInbox:
             )
         """
 
+    @staticmethod
+    def _schema_sql() -> str:
+        return """
+            CREATE TABLE IF NOT EXISTS platform_event_inbox (
+                inbox_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                issuer TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                event_id TEXT NOT NULL,
+                action TEXT NOT NULL,
+                resource TEXT NOT NULL,
+                decision TEXT NOT NULL CHECK (decision IN ('ALLOW','DENY','HOLD')),
+                identity_sha256 TEXT NOT NULL,
+                envelope_sha256 TEXT NOT NULL,
+                envelope_json TEXT NOT NULL,
+                first_received_at REAL NOT NULL,
+                last_received_at REAL NOT NULL,
+                deliveries INTEGER NOT NULL DEFAULT 1 CHECK (deliveries >= 1),
+                state TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (state IN ('pending','leased','completed','denied','held','failed')),
+                lease_owner TEXT,
+                lease_token TEXT,
+                lease_until REAL,
+                attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+                next_attempt_at REAL,
+                last_error TEXT,
+                receipt_json TEXT,
+                completed_at REAL,
+                UNIQUE (issuer, idempotency_key)
+            )
+        """
+
+    @staticmethod
+    def _table_columns(db: sqlite3.Connection) -> list[str]:
+        return [row["name"] for row in db.execute("PRAGMA table_info(platform_event_inbox)")]
+
+    @staticmethod
+    def _assert_v1_schema(db: sqlite3.Connection) -> None:
+        expected = [
+            "inbox_id", "issuer", "idempotency_key", "event_id", "action",
+            "resource", "decision", "identity_sha256", "envelope_sha256",
+            "envelope_json", "first_received_at", "last_received_at", "deliveries",
+        ]
+        if PlatformEventInbox._table_columns(db) != expected:
+            raise InboxError("legacy inbox schema does not match version 1")
+        row = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='platform_event_inbox'"
+        ).fetchone()
+        expected_ddl = PlatformEventInbox._schema_v1_sql()
+        if row is None or " ".join(row["sql"].split()) != " ".join(expected_ddl.split()):
+            raise InboxError("legacy inbox constraints do not match version 1")
+
+    def _migrate_v1_to_v2(self, db: sqlite3.Connection) -> None:
+        self._assert_v1_schema(db)
+        db.execute("ALTER TABLE platform_event_inbox RENAME TO platform_event_inbox_v1")
+        db.execute(self._schema_sql())
+        db.execute("""
+            INSERT INTO platform_event_inbox (
+                inbox_id,issuer,idempotency_key,event_id,action,resource,decision,
+                identity_sha256,envelope_sha256,envelope_json,first_received_at,
+                last_received_at,deliveries,state
+            )
+            SELECT inbox_id,issuer,idempotency_key,event_id,action,resource,decision,
+                   identity_sha256,envelope_sha256,envelope_json,first_received_at,
+                   last_received_at,deliveries,
+                   CASE decision WHEN 'DENY' THEN 'denied'
+                                 WHEN 'HOLD' THEN 'held' ELSE 'pending' END
+            FROM platform_event_inbox_v1
+        """)
+        db.execute("DROP TABLE platform_event_inbox_v1")
+
     def _initialize(self) -> None:
         db = self._connect()
         try:
-            db.execute(self._schema_sql())
+            db.execute("BEGIN IMMEDIATE")
+            version = int(db.execute("PRAGMA user_version").fetchone()[0])
+            table_exists = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='platform_event_inbox'"
+            ).fetchone() is not None
+
+            if version not in (0, 1, self.SCHEMA_VERSION):
+                raise InboxError("unsupported inbox database schema version")
+
+            if not table_exists:
+                if version != 0:
+                    raise InboxError("inbox database is missing its versioned table")
+                db.execute(self._schema_sql())
+            elif self._table_columns(db) == [
+                "inbox_id", "issuer", "idempotency_key", "event_id", "action",
+                "resource", "decision", "identity_sha256", "envelope_sha256",
+                "envelope_json", "first_received_at", "last_received_at", "deliveries",
+            ]:
+                if version not in (0, 1):
+                    raise InboxError("inbox table is older than its schema version")
+                self._migrate_v1_to_v2(db)
+            elif self._table_columns(db) != [
+                "inbox_id", "issuer", "idempotency_key", "event_id", "action",
+                "resource", "decision", "identity_sha256", "envelope_sha256",
+                "envelope_json", "first_received_at", "last_received_at", "deliveries",
+                "state", "lease_owner", "lease_token", "lease_until", "attempts",
+                "next_attempt_at", "last_error", "receipt_json", "completed_at",
+            ]:
+                raise InboxError("inbox table has an unknown schema")
+
             db.execute("""
                 CREATE TABLE IF NOT EXISTS platform_event_conflicts (
                     conflict_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -205,13 +306,16 @@ class PlatformEventInbox:
                     received_at REAL NOT NULL
                 )
             """)
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, self.SCHEMA_VERSION):
-                raise InboxError("unsupported inbox database schema version")
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS platform_event_inbox_claim_idx
+                ON platform_event_inbox (decision,state,next_attempt_at,lease_until,inbox_id)
+            """)
+            db.execute("PRAGMA user_version=2")
             self._assert_schema(db)
-            if version == 0:
-                db.execute("PRAGMA user_version=1")
+            db.commit()
         except (sqlite3.Error, InboxError) as exc:
+            if db.in_transaction:
+                db.rollback()
             if isinstance(exc, InboxError):
                 raise
             raise InboxError("inbox schema cannot be initialized") from exc
@@ -220,18 +324,15 @@ class PlatformEventInbox:
 
     @staticmethod
     def _assert_schema(db: sqlite3.Connection) -> None:
-        columns = [
-            row["name"] for row in db.execute(
-                "PRAGMA table_info(platform_event_inbox)"
-            )
-        ]
         expected = [
             "inbox_id", "issuer", "idempotency_key", "event_id", "action",
             "resource", "decision", "identity_sha256", "envelope_sha256",
             "envelope_json", "first_received_at", "last_received_at", "deliveries",
+            "state", "lease_owner", "lease_token", "lease_until", "attempts",
+            "next_attempt_at", "last_error", "receipt_json", "completed_at",
         ]
-        if columns != expected:
-            raise InboxError("inbox table schema does not match version 1")
+        if PlatformEventInbox._table_columns(db) != expected:
+            raise InboxError("inbox table schema does not match version 2")
         actual_ddl = db.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='platform_event_inbox'"
         ).fetchone()
@@ -239,7 +340,7 @@ class PlatformEventInbox:
             "CREATE TABLE IF NOT EXISTS", "CREATE TABLE", 1
         )
         if actual_ddl is None or " ".join(actual_ddl["sql"].split()) != " ".join(expected_ddl.split()):
-            raise InboxError("inbox table constraints do not match version 1")
+            raise InboxError("inbox table constraints do not match version 2")
         conflict_columns = [
             row["name"] for row in db.execute("PRAGMA table_info(platform_event_conflicts)")
         ]
@@ -267,6 +368,13 @@ class PlatformEventInbox:
                     break
         if not unique:
             raise InboxError("inbox issuer/idempotency unique constraint is missing")
+        named_indexes = {
+            row["name"] for row in db.execute("PRAGMA index_list(platform_event_inbox)")
+        }
+        if "platform_event_inbox_claim_idx" not in named_indexes:
+            raise InboxError("inbox lease claim index is missing")
+        if int(db.execute("PRAGMA user_version").fetchone()[0]) != PlatformEventInbox.SCHEMA_VERSION:
+            raise InboxError("inbox schema version does not match implementation")
 
     @staticmethod
     def _identity_material(event: Mapping[str, Any]) -> dict[str, Any]:
@@ -335,13 +443,14 @@ class PlatformEventInbox:
                     INSERT INTO platform_event_inbox (
                         issuer,idempotency_key,event_id,action,resource,decision,
                         identity_sha256,envelope_sha256,envelope_json,
-                        first_received_at,last_received_at,deliveries
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,1)
+                        first_received_at,last_received_at,deliveries,state
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)
                     """,
                     (
                         issuer, key, verified["event_id"], verified["action"],
                         verified["resource"], verified["decision"], identity_sha,
                         envelope_sha, envelope_json, float(stamp), float(stamp),
+                        {"ALLOW": "pending", "DENY": "denied", "HOLD": "held"}[verified["decision"]],
                     ),
                 )
                 inbox_id = cursor.lastrowid
@@ -399,6 +508,224 @@ class PlatformEventInbox:
         finally:
             db.close()
 
+    @staticmethod
+    def _valid_timestamp(value: Any, field: str) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+            raise InboxError(field + " must be a finite nonnegative timestamp")
+        return float(value)
+
+    @staticmethod
+    def _valid_worker_id(worker_id: Any) -> str:
+        if (not isinstance(worker_id, str) or not 1 <= len(worker_id) <= 128
+                or any(not (ch.isalnum() or ch in "._:-") for ch in worker_id)):
+            raise InboxError("worker_id must be a 1-128 character identifier")
+        return worker_id
+
+    def claim_next(
+        self,
+        worker_id: str,
+        *,
+        lease_seconds: float = 30.0,
+        now: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Atomically lease the oldest due ALLOW event to one worker.
+
+        Expired leases are recoverable. A fresh random lease token fences off
+        stale workers after reclamation; only the current token can settle work.
+        DENY and HOLD events are never returned by this method.
+        """
+        worker = self._valid_worker_id(worker_id)
+        duration = self._valid_timestamp(lease_seconds, "lease_seconds")
+        if not 1.0 <= duration <= 3600.0:
+            raise InboxError("lease_seconds must be between 1 and 3600")
+        stamp = time.time() if now is None else self._valid_timestamp(now, "now")
+        token = secrets.token_urlsafe(32)
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                """
+                SELECT inbox_id,issuer,idempotency_key,event_id,decision,
+                       envelope_json,attempts
+                FROM platform_event_inbox
+                WHERE decision='ALLOW'
+                  AND (
+                    (state='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=?))
+                    OR (state='leased' AND lease_until<=?)
+                  )
+                ORDER BY inbox_id
+                LIMIT 1
+                """,
+                (stamp, stamp),
+            ).fetchone()
+            if row is None:
+                db.commit()
+                return None
+            lease_until = stamp + duration
+            updated = db.execute(
+                """
+                UPDATE platform_event_inbox
+                SET state='leased',lease_owner=?,lease_token=?,lease_until=?,
+                    attempts=attempts+1,next_attempt_at=NULL,last_error=NULL
+                WHERE inbox_id=? AND (
+                    state='pending' OR (state='leased' AND lease_until<=?)
+                )
+                """,
+                (worker, token, lease_until, row["inbox_id"], stamp),
+            ).rowcount
+            if updated != 1:
+                db.rollback()
+                return None
+            db.commit()
+            try:
+                envelope = json.loads(row["envelope_json"])
+            except (TypeError, ValueError) as exc:
+                # A malformed database record must not be executed. Release the
+                # claimed row as terminal failure after the claim commits.
+                self.fail(row["inbox_id"], token, "stored event JSON is invalid", retryable=False, now=stamp)
+                raise InboxError("stored event JSON is invalid") from exc
+            if not isinstance(envelope, dict):
+                self.fail(row["inbox_id"], token, "stored event is not an object", retryable=False, now=stamp)
+                raise InboxError("stored event is not an object")
+            return {
+                "status": "claimed",
+                "inbox_id": row["inbox_id"],
+                "issuer": row["issuer"],
+                "idempotency_key": row["idempotency_key"],
+                "event_id": row["event_id"],
+                "decision": row["decision"],
+                "worker_id": worker,
+                "lease_token": token,
+                "lease_until": lease_until,
+                "attempt": row["attempts"] + 1,
+                "envelope": envelope,
+            }
+        except Exception:
+            if db.in_transaction:
+                db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def _settle_lease(
+        self,
+        inbox_id: int,
+        lease_token: str,
+        *,
+        state: str,
+        receipt: Mapping[str, Any] | None,
+        error: str | None,
+        retry_after: float = 0.0,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        if isinstance(inbox_id, bool) or not isinstance(inbox_id, int) or inbox_id <= 0:
+            raise InboxError("inbox_id must be a positive integer")
+        if not isinstance(lease_token, str) or not lease_token or len(lease_token) > 256:
+            raise InboxError("lease token is invalid")
+        stamp = time.time() if now is None else self._valid_timestamp(now, "now")
+        delay = self._valid_timestamp(retry_after, "retry_after")
+        if delay > 86400:
+            raise InboxError("retry_after must not exceed 86400 seconds")
+        receipt_json = None
+        completed_at = None
+        if receipt is not None:
+            if not isinstance(receipt, Mapping):
+                raise InboxError("receipt must be an object")
+            encoded = canonical_event_bytes(dict(receipt))
+            if len(encoded) > 64 * 1024:
+                raise InboxError("execution receipt exceeds 64 KiB")
+            receipt_json = encoded.decode("ascii")
+        if error is not None:
+            if not isinstance(error, str):
+                raise InboxError("error must be text")
+            error = "".join(ch for ch in error if ord(ch) >= 0x20 or ch in "\t\n")[:1000]
+        if state == "completed":
+            completed_at = stamp
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                """
+                UPDATE platform_event_inbox
+                SET state=?,lease_owner=NULL,lease_token=NULL,lease_until=NULL,
+                    next_attempt_at=?,last_error=?,receipt_json=?,completed_at=?
+                WHERE inbox_id=? AND state='leased' AND lease_token=? AND lease_until>?
+                """,
+                (
+                    state,
+                    stamp + delay if state == "pending" else None,
+                    error,
+                    receipt_json,
+                    completed_at,
+                    inbox_id,
+                    lease_token,
+                    stamp,
+                ),
+            )
+            if cursor.rowcount != 1:
+                db.rollback()
+                raise InboxLeaseLost("worker lease is missing, expired, or superseded")
+            db.commit()
+            return {"status": state, "inbox_id": inbox_id, "completed_at": completed_at}
+        except Exception:
+            if db.in_transaction:
+                db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def complete(
+        self,
+        inbox_id: int,
+        lease_token: str,
+        receipt: Mapping[str, Any],
+        *,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """Persist the executor receipt and mark the currently leased event complete."""
+        return self._settle_lease(
+            inbox_id, lease_token, state="completed",
+            receipt=receipt, error=None, now=now,
+        )
+
+    def reject(
+        self,
+        inbox_id: int,
+        lease_token: str,
+        reason: str,
+        *,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """Persist a terminal local-policy rejection for a claimed event."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise InboxError("rejection reason is required")
+        receipt = {"status": "denied", "reason": reason[:1000]}
+        return self._settle_lease(
+            inbox_id, lease_token, state="denied",
+            receipt=receipt, error=reason, now=now,
+        )
+
+    def fail(
+        self,
+        inbox_id: int,
+        lease_token: str,
+        error: str,
+        *,
+        retryable: bool = True,
+        retry_after: float = 5.0,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """Release a failed lease to pending with delay or mark it terminally failed."""
+        if not isinstance(retryable, bool):
+            raise InboxError("retryable must be boolean")
+        return self._settle_lease(
+            inbox_id, lease_token,
+            state="pending" if retryable else "failed",
+            receipt=None, error=error,
+            retry_after=retry_after if retryable else 0.0,
+            now=now,
+        )
+
     def get(self, issuer: str, idempotency_key: str) -> dict[str, Any] | None:
         db = self._connect()
         try:
@@ -406,7 +733,8 @@ class PlatformEventInbox:
                 """
                 SELECT inbox_id,issuer,idempotency_key,event_id,action,resource,
                        decision,envelope_sha256,first_received_at,last_received_at,
-                       deliveries
+                       deliveries,state,lease_owner,lease_until,attempts,next_attempt_at,
+                       last_error,receipt_json,completed_at
                 FROM platform_event_inbox
                 WHERE issuer=? AND idempotency_key=?
                 """,

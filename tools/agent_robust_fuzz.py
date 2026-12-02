@@ -95,8 +95,6 @@ def test_runs_to_detect_detects_at_alpha(p, a):
         assert prior < (1 - a) + 1e-12
 
 
-@given(p1=p_open, p2=p_open)
-@settings(max_examples=200, deadline=None)
 def test_runs_to_detect_tiny_probability_regression():
     # The original direct-power oracle loses ~1e-8 here even though the stable
     # probability is above 0.5. The chosen run count is the conservative ceiling.

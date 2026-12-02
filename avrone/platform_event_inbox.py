@@ -32,6 +32,10 @@ class InboxConflict(InboxError):
     """An issuer reused an idempotency key for a different logical event."""
 
 
+class InboxLeaseLost(InboxError):
+    """A worker attempted to settle a lease that expired or was superseded."""
+
+
 class PlatformEventInbox:
     """Private SQLite inbox with atomic issuer-scoped replay protection.
 

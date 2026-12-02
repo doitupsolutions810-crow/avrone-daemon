@@ -521,3 +521,15 @@ def test_short_chat_bridge_token_fails_closed(client, monkeypatch):
         headers={"x-avrone-bridge-token": "weak"},
     )
     assert response.status_code == 403
+
+
+def test_compose_bridge_network_is_external_and_local_port_stays_loopback():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "networks: [default, avrone-grok-bridge]" in compose
+    assert "AVRONE_PUBLISH_ADDR:-127.0.0.1" in compose
+    assert "AVRONE_BRIDGE_NETWORK:-avrone-grok-bridge" in compose
+    assert "avrone-grok-bridge:\\n    name:" in compose
+    assert "    external: true" in compose

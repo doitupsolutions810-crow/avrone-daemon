@@ -307,6 +307,10 @@ def test_expired_lease_is_reclaimed_and_stale_worker_is_fenced(tmp_path):
         inbox.complete(
             first["inbox_id"], first["lease_token"], {"stale": True}, now=306.0,
         )
+    with pytest.raises(InboxLeaseLost):
+        inbox.renew_lease(
+            first["inbox_id"], first["lease_token"], now=306.0,
+        )
     inbox.complete(
         second["inbox_id"], second["lease_token"], {"winner": "worker-b"}, now=306.0,
     )
@@ -362,8 +366,9 @@ def test_consumer_executes_with_stable_idempotency_key_and_receipts_completion(t
     receive(inbox, event, trusted)
     calls = []
 
-    def execute(received, *, idempotency_key):
+    def execute(received, *, idempotency_key, renew_lease):
         calls.append((received["event_id"], idempotency_key))
+        assert renew_lease(now=701.0)["lease_until"] == 731.0
         return {"ledger_recorded": True}
 
     consumer = PlatformEventConsumer(
@@ -388,7 +393,7 @@ def test_consumer_executor_failure_releases_lease_for_delayed_retry(tmp_path):
     event = signed_event(private, key_id)
     receive(inbox, event, trusted)
 
-    def execute(_event, *, idempotency_key):
+    def execute(_event, *, idempotency_key, renew_lease):
         raise RuntimeError("temporary downstream unavailable")
 
     consumer = PlatformEventConsumer(

@@ -531,5 +531,6 @@ def test_compose_bridge_network_is_external_and_local_port_stays_loopback():
     assert "networks: [default, avrone-grok-bridge]" in compose
     assert "AVRONE_PUBLISH_ADDR:-127.0.0.1" in compose
     assert "AVRONE_BRIDGE_NETWORK:-avrone-grok-bridge" in compose
-    assert "avrone-grok-bridge:\\n    name:" in compose
+    assert "name: ${AVRONE_BRIDGE_NETWORK:-avrone-grok-bridge}" in compose
+    assert "    external: true" in compose
     assert "    external: true" in compose

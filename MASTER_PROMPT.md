@@ -202,7 +202,7 @@ landed and the suite is green. End with what is still open.
 | `agent_migrate` | `{"target"?: str}` | move YOUR agent home to a healthy peer node over the signed fleet gateway (needs AVRONE_AGENT_MIGRATE=on); target "auto" picks the coolest / least-loaded node. |
 | `agent_pack_export` | `{}` | bundle YOUR agent home (persistent dir + memory) into a verified, deterministic pack under agentpacks/; returns its name and sha256. |
 | `agent_pack_import` | `{"name": str}` | restore one of YOUR OWN agent packs (by name, from agentpacks/); hashes and paths are verified and it only replaces your home with a newer copy. |
-| `api_surface` | `{}` | read-only: this node's HTTP routes and who can call each (public/admin/fleet-signed), and whether admin and fleet are enabled. |
+| `api_surface` | `{}` | read-only: this node's HTTP routes and who can call each (public/local/bridge-scoped/admin/fleet-signed), and whether admin, bridge and fleet credentials are enabled. |
 | `artifact_save` | `{"name": str, "content": str}` | save a deliverable file under artifacts/<run_id>/ and announce it; returns its path. |
 | `bridge_post` | `{"text": str, "kind"?: str, "refs"?: [str]}` | post to this run's shared bridge (every agent in the run sees it): kind finding/question/answer/correction/conclusion (default finding); refs = ids of posts it  |
 | `bridge_read` | `{"kind"?: str, "agent"?: str, "since"?: str, "query"?: str, "limit"?: int}` | read this run's shared bridge, oldest first, compact; filter by kind, agent, since (a post id) and/or query substring. |

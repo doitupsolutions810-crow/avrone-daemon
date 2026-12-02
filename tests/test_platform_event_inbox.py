@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
@@ -13,9 +14,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from avrone.platform_event_inbox import (
     InboxConflict,
     InboxError,
+    InboxLeaseLost,
     PlatformEventInbox,
 )
 from avrone.platform_event_v1 import canonical_event_bytes
+from avrone.platform_event_consumer import PlatformEventConsumer
 
 
 NOW = 1_800_000_000
@@ -243,3 +246,221 @@ def test_conflict_event_does_not_replace_first_envelope(tmp_path):
         receive(inbox, changed, trusted)
 
     assert inbox.get("crow-os", first_event["idempotency_key"])["envelope_sha256"] == original_hash
+
+
+def test_claim_complete_persists_receipt_and_prevents_reexecution(tmp_path):
+    inbox, private, key_id, trusted, _ = make_harness(tmp_path)
+    event = signed_event(private, key_id)
+    accepted = receive(inbox, event, trusted, received_at=100.0)
+
+    claim = inbox.claim_next("worker-1", lease_seconds=30, now=110.0)
+    assert claim["status"] == "claimed"
+    assert claim["inbox_id"] == accepted["inbox_id"]
+    assert claim["attempt"] == 1
+    assert claim["envelope"]["event_id"] == "evt-001"
+    assert inbox.claim_next("worker-2", now=111.0) is None
+
+    receipt = {
+        "schema": "avrone-i2.execution-receipt/v1",
+        "event_id": "evt-001",
+        "result": {"saved": True},
+    }
+    completed = inbox.complete(
+        claim["inbox_id"], claim["lease_token"], receipt, now=112.0,
+    )
+    assert completed["status"] == "completed"
+    stored = inbox.get("crow-os", event["idempotency_key"])
+    assert stored["state"] == "completed"
+    assert stored["receipt_json"] is not None
+    assert stored["completed_at"] == 112.0
+    assert inbox.claim_next("worker-3", now=113.0) is None
+
+
+def test_two_workers_cannot_claim_the_same_live_lease(tmp_path):
+    inbox, private, key_id, trusted, _ = make_harness(tmp_path)
+    event = signed_event(private, key_id)
+    receive(inbox, event, trusted)
+
+    def claim(worker):
+        return inbox.claim_next(worker, lease_seconds=30, now=200.0)
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        claims = list(pool.map(claim, [f"worker-{i}" for i in range(12)]))
+    successful = [item for item in claims if item is not None]
+    assert len(successful) == 1
+    assert successful[0]["attempt"] == 1
+    assert inbox.get("crow-os", event["idempotency_key"])["state"] == "leased"
+
+
+def test_expired_lease_is_reclaimed_and_stale_worker_is_fenced(tmp_path):
+    inbox, private, key_id, trusted, _ = make_harness(tmp_path)
+    event = signed_event(private, key_id)
+    receive(inbox, event, trusted)
+
+    first = inbox.claim_next("worker-a", lease_seconds=5, now=300.0)
+    second = inbox.claim_next("worker-b", lease_seconds=5, now=305.0)
+    assert first is not None and second is not None
+    assert second["attempt"] == 2
+    assert first["lease_token"] != second["lease_token"]
+
+    with pytest.raises(InboxLeaseLost):
+        inbox.complete(
+            first["inbox_id"], first["lease_token"], {"stale": True}, now=306.0,
+        )
+    inbox.complete(
+        second["inbox_id"], second["lease_token"], {"winner": "worker-b"}, now=306.0,
+    )
+    assert inbox.get("crow-os", event["idempotency_key"])["state"] == "completed"
+
+
+def test_retry_backoff_and_attempt_count_are_durable(tmp_path):
+    inbox, private, key_id, trusted, _ = make_harness(tmp_path)
+    event = signed_event(private, key_id)
+    receive(inbox, event, trusted)
+
+    first = inbox.claim_next("worker-a", now=400.0)
+    failed = inbox.fail(
+        first["inbox_id"], first["lease_token"], "temporary provider failure",
+        retryable=True, retry_after=10, now=401.0,
+    )
+    assert failed["status"] == "pending"
+    assert inbox.claim_next("worker-b", now=410.0) is None
+    second = inbox.claim_next("worker-b", now=411.0)
+    assert second["attempt"] == 2
+    assert inbox.get("crow-os", event["idempotency_key"])["last_error"] is None
+
+
+@pytest.mark.parametrize(("decision", "expected_state"), [("DENY", "denied"), ("HOLD", "held")])
+def test_non_allow_events_are_never_claimable(tmp_path, decision, expected_state):
+    inbox, private, key_id, trusted, _ = make_harness(tmp_path)
+    event = signed_event(private, key_id, decision=decision)
+    receive(inbox, event, trusted)
+    assert inbox.get("crow-os", event["idempotency_key"])["state"] == expected_state
+    assert inbox.claim_next("worker-a", now=500.0) is None
+
+
+def test_consumer_rechecks_local_policy_and_capability_attenuation(tmp_path):
+    inbox, private, key_id, trusted, _ = make_harness(tmp_path)
+    event = signed_event(private, key_id)
+    receive(inbox, event, trusted)
+    executed = []
+
+    consumer = PlatformEventConsumer(
+        inbox,
+        authorize=lambda _event: {"allowed": True, "capabilities": []},
+        execute=lambda _event, **_kwargs: executed.append(True) or {"done": True},
+    )
+    result = consumer.run_once("worker-policy", now=600.0)
+    assert result["status"] == "denied"
+    assert executed == []
+    assert inbox.get("crow-os", event["idempotency_key"])["state"] == "denied"
+
+
+def test_consumer_executes_with_stable_idempotency_key_and_receipts_completion(tmp_path):
+    inbox, private, key_id, trusted, _ = make_harness(tmp_path)
+    event = signed_event(private, key_id)
+    receive(inbox, event, trusted)
+    calls = []
+
+    def execute(received, *, idempotency_key):
+        calls.append((received["event_id"], idempotency_key))
+        return {"ledger_recorded": True}
+
+    consumer = PlatformEventConsumer(
+        inbox,
+        authorize=lambda _event: {
+            "allowed": True,
+            "capabilities": ["ledger.append", "evidence.write"],
+        },
+        execute=execute,
+    )
+    result = consumer.run_once("worker-exec", now=700.0)
+    assert result["status"] == "completed"
+    assert result["receipt"]["event_id"] == "evt-001"
+    assert calls == [("evt-001", event["idempotency_key"])]
+    stored = inbox.get("crow-os", event["idempotency_key"])
+    assert stored["state"] == "completed"
+    assert '"ledger_recorded":true' in stored["receipt_json"]
+
+
+def test_consumer_executor_failure_releases_lease_for_delayed_retry(tmp_path):
+    inbox, private, key_id, trusted, _ = make_harness(tmp_path)
+    event = signed_event(private, key_id)
+    receive(inbox, event, trusted)
+
+    def execute(_event, *, idempotency_key):
+        raise RuntimeError("temporary downstream unavailable")
+
+    consumer = PlatformEventConsumer(
+        inbox,
+        authorize=lambda _event: {
+            "allowed": True,
+            "capabilities": ["ledger.append"],
+        },
+        execute=execute,
+    )
+    result = consumer.run_once("worker-fail", retry_after=20, now=800.0)
+    assert result["status"] == "retry_scheduled"
+    stored = inbox.get("crow-os", event["idempotency_key"])
+    assert stored["state"] == "pending"
+    assert stored["attempts"] == 1
+    assert stored["next_attempt_at"] == 820.0
+
+
+def test_v1_database_is_migrated_without_losing_first_seen_events(tmp_path):
+    directory = tmp_path / "platform-inbox"
+    directory.mkdir(mode=0o700)
+    path = directory / "events.sqlite3"
+    db = sqlite3.connect(path)
+    db.execute("""
+        CREATE TABLE platform_event_inbox (
+            inbox_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            issuer TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            event_id TEXT NOT NULL,
+            action TEXT NOT NULL,
+            resource TEXT NOT NULL,
+            decision TEXT NOT NULL CHECK (decision IN ('ALLOW','DENY','HOLD')),
+            identity_sha256 TEXT NOT NULL,
+            envelope_sha256 TEXT NOT NULL,
+            envelope_json TEXT NOT NULL,
+            first_received_at REAL NOT NULL,
+            last_received_at REAL NOT NULL,
+            deliveries INTEGER NOT NULL DEFAULT 1 CHECK (deliveries >= 1),
+            UNIQUE (issuer, idempotency_key)
+        )
+    """)
+    db.execute("""
+        CREATE TABLE platform_event_conflicts (
+            conflict_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            issuer TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            stored_identity_sha256 TEXT NOT NULL,
+            incoming_identity_sha256 TEXT NOT NULL,
+            incoming_envelope_sha256 TEXT NOT NULL,
+            received_at REAL NOT NULL
+        )
+    """)
+    db.execute("""
+        INSERT INTO platform_event_inbox (
+            issuer,idempotency_key,event_id,action,resource,decision,
+            identity_sha256,envelope_sha256,envelope_json,
+            first_received_at,last_received_at,deliveries
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+    """, (
+        "crow-os", "task-001:evt-001", "evt-001", "research.source.captured",
+        "task:task-001", "ALLOW", "a" * 64, "b" * 64,
+        '{"event_id":"evt-001"}', 10.0, 11.0, 2,
+    ))
+    db.execute("PRAGMA user_version=1")
+    db.commit()
+    db.close()
+    os.chmod(path, 0o600)
+
+    migrated = PlatformEventInbox(path)
+    row = migrated.get("crow-os", "task-001:evt-001")
+    assert migrated.SCHEMA_VERSION == 2
+    assert row["event_id"] == "evt-001"
+    assert row["deliveries"] == 2
+    assert row["state"] == "pending"
+    assert migrated.count() == 1

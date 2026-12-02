@@ -8,6 +8,7 @@ This folder defines the compliant operating model and implementation baseline fo
 - [Connector and account security](CONNECTORS_ACCOUNT_SECURITY.md) — connected-platform register, user-controlled registration/OAuth, least privilege, secret handling, and failure mitigation.
 - [Portal UX and API contract](PORTAL_UX_API_CONTRACT.md) — applicant/partner/donor journeys, status language, information architecture, proposed endpoints, data model, security and acceptance criteria.
 - [Discovery intake JSON Schema](../../schemas/acquisition-intake.schema.json) — structured intake that intentionally excludes credentials, individual benefit evidence, payment data, and full street addresses.
+- [Current partner pipeline](CURRENT_PARTNER_PIPELINE.md) — dated inquiry log, Human-I-T ticket acknowledgement, and evidence-based next steps.
 
 ## Current case constraints
 

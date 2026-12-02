@@ -23,8 +23,10 @@ class PlatformEventConsumer:
       {"allowed": bool, "capabilities": [locally granted capability strings],
        "reason": optional text}
 
-    execute(event, idempotency_key=...) must make external side effects
-    idempotent by that key and return a JSON-compatible mapping receipt.
+    execute(event, idempotency_key=..., renew_lease=...) must make external
+    side effects idempotent by that key, renew long-running leases as needed,
+    and return a JSON-compatible mapping receipt. The renew callback accepts
+    an optional test timestamp and otherwise uses the receiver's wall clock.
     """
 
     def __init__(
@@ -101,9 +103,17 @@ class PlatformEventConsumer:
             return reject("requested capabilities exceed locally authorized capabilities")
 
         try:
+            def renew_lease(*, now: float | None = None) -> dict[str, Any]:
+                return self.inbox.renew_lease(
+                    inbox_id, lease_token,
+                    lease_seconds=lease_seconds,
+                    now=now,
+                )
+
             result = self.execute(
                 event,
                 idempotency_key=claim["idempotency_key"],
+                renew_lease=renew_lease,
             )
             if not isinstance(result, Mapping):
                 self.inbox.fail(

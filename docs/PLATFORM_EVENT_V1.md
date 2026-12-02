@@ -31,3 +31,27 @@ into a durable receiver inbox under a transaction before side effects.
 
 A process-local cache is not replay protection. The receiver's inbox is the
 authority for duplicate suppression.
+
+## AVRONE-I2 domain payload
+
+When the payload is an AVRONE-I2 event, the signed outer envelope contains
+one object matching Crow OS's `avrone-i2.event/v1` contract. The daemon
+validates the inner event before returning it to a caller:
+
+- The outer `event_id` equals the inner `event_id`.
+- The outer `trace_id` equals the inner `correlation_id`.
+- The outer `actor` equals the inner `producer`.
+- The outer `action` equals the inner `event_type`.
+- The outer `resource` is `task:<task_id>`.
+- The outer `idempotency_key` is `<task_id>:<event_id>`.
+
+The inner event has exactly these fields: `schema`, `event_id`,
+`occurred_at`, `task_id`, `producer`, `correlation_id`, `event_type`,
+`data_classification`, and `payload`. Its timestamp must be timezone-aware;
+the event type must be in the Crow OS v1 allow-list; classification is limited
+to `public` or `internal`; and the data payload is bounded JSON.
+
+The outer issuance and expiry timestamps are transport-security timestamps;
+`occurred_at` remains the domain-event time. A successful verification is
+still only authentication and structural validation. It does not create a
+durable inbox receipt, authorize a capability, or dispatch work.

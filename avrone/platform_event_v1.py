@@ -26,10 +26,10 @@ MAX_ITEMS = 128
 MAX_DEPTH = 32
 MAX_SAFE_INTEGER = (1 << 53) - 1
 DECISIONS = frozenset({"ALLOW", "DENY", "HOLD"})
-HEX_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
-KEY_ID_RE = re.compile(r"^[0-9a-f]{16}$")
-COMMIT_RE = re.compile(r"^[0-9a-f]{7,64}$")
-ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+HEX_KEY_RE = re.compile(r"^[0-9a-f]{64}\Z")
+KEY_ID_RE = re.compile(r"^[0-9a-f]{16}\Z")
+COMMIT_RE = re.compile(r"^[0-9a-f]{7,64}\Z")
+ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}\Z")
 
 BODY_FIELDS = frozenset({
     "schema_version", "event_id", "trace_id", "parent_event_id",

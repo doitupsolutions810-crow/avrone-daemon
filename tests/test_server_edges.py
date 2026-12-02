@@ -502,3 +502,20 @@ def test_bridge_credential_is_disabled_when_unconfigured(client, monkeypatch):
         headers={"x-avrone-bridge-token": "bridge-secret-32-bytes-long"},
     )
     assert response.status_code == 403
+
+
+def test_short_chat_bridge_token_fails_closed(client, monkeypatch):
+    from fastapi import HTTPException
+    from avrone import server
+
+    monkeypatch.setattr(server.settings, "bridge_token", "weak")
+    def deny_local(_request, _token):
+        raise HTTPException(403, "remote caller denied")
+    monkeypatch.setattr(server, "require_local", deny_local)
+
+    response = client.post(
+        "/api/chat",
+        json={"message": "must not run", "mode": "chat"},
+        headers={"x-avrone-bridge-token": "weak"},
+    )
+    assert response.status_code == 403

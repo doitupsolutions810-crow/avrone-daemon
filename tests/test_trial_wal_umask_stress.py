@@ -227,3 +227,42 @@ def test_trusted_legacy_wal_database_and_sidecars_are_private_before_sqlite_conn
         )
     finally:
         holder.close()
+
+
+
+def test_preflight_retries_sidecar_unlinked_after_descriptor_open(tmp_path, monkeypatch):
+    """An inode unlinked after open is retried, not mistaken for a hostile sidecar."""
+    from avrone import trial_receiver as receiver_module
+
+    store = TrialStore(tmp_path / "trial-race.sqlite3")
+    database = store.path
+    identity = store._database_identity
+    assert identity is not None
+    sidecar = Path(str(database) + "-wal")
+    sidecar.write_bytes(b"temporary wal placeholder")
+    sidecar.chmod(0o600)
+
+    real_open = receiver_module.os.open
+    real_fstat = receiver_module.os.fstat
+    opened_sidecars = set()
+
+    def open_then_track(path, flags, *args, **kwargs):
+        fd = real_open(path, flags, *args, **kwargs)
+        if os.fspath(path) == str(sidecar):
+            opened_sidecars.add(fd)
+        return fd
+
+    def unlink_before_fstat(fd):
+        if fd in opened_sidecars:
+            opened_sidecars.remove(fd)
+            sidecar.unlink()
+        return real_fstat(fd)
+
+    monkeypatch.setattr(receiver_module.os, "open", open_then_track)
+    monkeypatch.setattr(receiver_module.os, "fstat", unlink_before_fstat)
+
+    # A path that disappears while its descriptor is being pinned is a
+    # transient SQLite sidecar lifecycle event. The next path lookup sees it
+    # absent. Persistent unsafe sidecars are still rejected by the validator.
+    store._make_storage_private_before_sqlite(identity)
+    assert not sidecar.exists()

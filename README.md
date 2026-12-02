@@ -32,6 +32,15 @@ backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
 | Chat orchestrate / Agent orchestrate | `chat` mode (one agent) / `squad` mode (Grok Heavy) |
 | Agent action logs | Eternal CodeX: `/api/runs`, `/api/runs/{id}`, live Logs tab |
 | Admin-level / terminal access | `/api/terminal` + Terminal tab, gated by `AVRONE_ADMIN_TOKEN` |
+
+### Grok Bot service bridge
+
+For a remote Grok Bot container, set a separate random `AVRONE_BRIDGE_TOKEN`
+(32+ random bytes recommended) in the Avrone environment and the same value as
+Grok Bot's `AVRONE_BRIDGE_TOKEN`. The credential is accepted only on
+`POST /api/chat`; it does not authorize terminal, checkpoint, fleet, or other
+admin routes. Keep `AVRONE_ADMIN_TOKEN` separate. The Compose default is
+`AVRONE_PUBLIC_ACCESS=loopback`; do not set `all` just to make the bridge work.
 | Backend environment hosting so agents can install resources | Sovereign OS runner, `shell` tool |
 | Long-term artifacts, Docker, network, real terminal | `background: true` runs, Docker runner, `fetch`, `shell` |
 | HUD display for hosted environments | HUD tab: live agent tree, current tool, status |

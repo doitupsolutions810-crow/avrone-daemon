@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import contextmanager
 import time
 import uuid
 from pathlib import Path
@@ -91,13 +92,21 @@ class AgentProfileStore:
         conn.execute("PRAGMA foreign_keys=ON")
         return conn
 
+    @contextmanager
+    def _db(self):
+        conn = self._connect()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
     def _ensure_schema(self) -> None:
         if self._initialized:
             return
         with self._init_guard:
             if self._initialized:
                 return
-            with self._connect() as conn:
+            with self._db() as conn:
                 conn.execute("PRAGMA journal_mode=WAL")
                 conn.executescript("""
                     CREATE TABLE IF NOT EXISTS agent_profiles (

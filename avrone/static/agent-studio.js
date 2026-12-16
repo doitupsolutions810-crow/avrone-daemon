@@ -263,7 +263,7 @@ async function loadMemory() {
       var remove = make("button", "button danger small", "Delete"); remove.type = "button";
       remove.addEventListener("click", async function () {
         if (!window.confirm('Delete memory "' + item.key + '"?')) return;
-        try { await api("/api/agent-profiles/" + encodeURIComponent(state.profileId) + "/memory/" + encodeURIComponent(item.key), { method: "DELETE" }); loadMemory(); }
+        try { await api("/api/agent-profiles/" + encodeURIComponent(state.profileId) + "/memory?key=" + encodeURIComponent(item.key), { method: "DELETE" }); loadMemory(); }
         catch (error) { $("#memory-feedback").textContent = error.message; }
       });
       row.append(remove); list.append(row);

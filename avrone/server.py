@@ -726,6 +726,13 @@ async def chat(body: ChatIn, request: Request, x_admin_token: str | None = Heade
     require_local(request, x_admin_token)
     c = core()
     limit = max_message_chars()
+    if body.mode == "agent" and not body.message.strip():
+        raise HTTPException(422, "agent message must not be empty")
+    if body.mode == "agent":
+        try:
+            body.message.encode("utf-8")
+        except UnicodeEncodeError:
+            raise HTTPException(422, "agent message contains invalid Unicode text") from None
     if len(body.message) > limit or len(body.first_answer or "") > limit:
         raise HTTPException(413, f"message too long (max {limit} characters; AVRONE_MAX_MESSAGE_CHARS)")
     if body.background and len(state.get("tasks") or ()) >= max_background_runs():

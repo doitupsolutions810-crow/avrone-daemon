@@ -3,7 +3,7 @@
 var $ = function (s) { return document.querySelector(s); };
 var state = { profiles: [], baseSets: {}, profileId: "", editingProfileId: "", threadId: "",
   busy: false, voiceMode: false, speaking: false, recognition: null,
-  voiceStatus: { elevenlabs: false }, notifications: false, activeAudio: null };
+  voiceStatus: { elevenlabs: false }, notifications: false, activeAudio: null, eventSocket: null };
 
 function make(tag, cls, text) {
   var el = document.createElement(tag);
@@ -424,6 +424,7 @@ function connectEvents() {
   var query = token ? "?token=" + encodeURIComponent(token) : "";
   var scheme = location.protocol === "https:" ? "wss:" : "ws:";
   var socket = new WebSocket(scheme + "//" + location.host + "/ws/events" + query);
+  state.eventSocket = socket;
   socket.onmessage = function (event) {
     var e; try { e = JSON.parse(event.data); } catch (_) { return; }
     if (e.kind === "tool.result" && e.data && e.data.tool === "research_note") {
@@ -437,7 +438,7 @@ function connectEvents() {
     }
     if (e.kind === "error") setLive("Agent event: " + String((e.data || {}).message || "agent error").slice(0, 160));
   };
-  socket.onclose = function () { setTimeout(connectEvents, 1800); };
+  socket.onclose = function () { if (state.eventSocket === socket) { state.eventSocket = null; setTimeout(connectEvents, 1800); } };
   socket.onerror = function () { socket.close(); };
 }
 document.querySelectorAll(".tab").forEach(function (b) {
@@ -446,6 +447,7 @@ document.querySelectorAll(".tab").forEach(function (b) {
 $("#save-token").addEventListener("click", function () {
   sessionStorage.setItem("avrone_studio_token", $("#access-token").value); $("#access-token").value = "";
   $("#service-status").textContent = "Access token saved for this session";
+  if (state.eventSocket) state.eventSocket.close();
   loadStatus(); loadProfiles().catch(function (e) { setLive(e.message); });
 });
 state.notifications = localStorage.getItem("avrone_research_notifications") === "on" &&

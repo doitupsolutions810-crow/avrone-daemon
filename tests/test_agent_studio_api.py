@@ -35,11 +35,11 @@ def test_profiles_memory_threads_and_archive(studio_client):
 
     saved = studio_client.post(
         f"/api/agent-profiles/{profile['id']}/memory",
-        json={"key": "method", "value": "Check publication dates and source provenance."},
+        json={"key": "source/url", "value": "Check publication dates and source provenance."},
     )
     assert saved.status_code == 200 and saved.json()["saved"] is True
     memory = studio_client.get(f"/api/agent-profiles/{profile['id']}/memory").json()
-    assert memory["items"][0]["key"] == "method"
+    assert memory["items"][0]["key"] == "source/url"
     assert "source provenance" in memory["items"][0]["value"]
 
     thread = studio_client.post(
@@ -50,7 +50,7 @@ def test_profiles_memory_threads_and_archive(studio_client):
     assert details["thread"]["profile_id"] == profile["id"]
     assert details["messages"] == []
 
-    deleted = studio_client.delete(f"/api/agent-profiles/{profile['id']}/memory?key=method")
+    deleted = studio_client.delete(f"/api/agent-profiles/{profile['id']}/memory?key=source%2Furl")
     assert deleted.status_code == 200
     archived = studio_client.delete(f"/api/agent-profiles/{profile['id']}")
     assert archived.status_code == 200
@@ -117,6 +117,14 @@ def test_agent_chat_reuses_stable_profile_identity_and_thread_context(studio_cli
     ({"message": "x", "mode": "chat", "agent_profile_id": "agent-abcd"}, 400),
     ({"message": "x", "mode": "agent", "agent_profile_id": "missing-profile"}, 404),
 ])
+def test_agent_mode_rejects_empty_message(studio_client):
+    profile = studio_client.post("/api/agent-profiles", json={"name": "Empty Input Guard"}).json()["profile"]
+    response = studio_client.post("/api/chat", json={
+        "message": "   ", "mode": "agent", "agent_profile_id": profile["id"],
+    })
+    assert response.status_code == 422
+    assert "must not be empty" in response.json()["detail"]
+
 def test_agent_mode_requires_valid_profile_binding(studio_client, body, status):
     response = studio_client.post("/api/chat", json=body)
     assert response.status_code == status

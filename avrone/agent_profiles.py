@@ -1,4 +1,4 @@
-"""User-defined Avrone agent profiles and durable conversation threads.
+"""User-defined agent profiles and durable conversation threads.
 
 Profiles tune a worker's role and instructions; they never grant capabilities.
 Each profile id is also its stable agent/memory namespace in Trinity.

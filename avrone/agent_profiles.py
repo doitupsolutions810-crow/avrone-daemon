@@ -59,7 +59,9 @@ class ProfileError(ValueError):
 def _clean_text(value: Any, field: str, limit: int, *, allow_empty: bool = False) -> str:
     if not isinstance(value, str):
         raise ProfileError(f"{field} must be text")
-    value = value.replace("\x00", "").strip()
+    if "\x00" in value:
+        raise ProfileError(f"{field} contains a NUL character")
+    value = value.strip()
     if not allow_empty and not value:
         raise ProfileError(f"{field} is required")
     if len(value) > limit:
@@ -255,10 +257,17 @@ class AgentProfileStore:
         title = _clean_text(title or "New conversation", "title", MAX_THREAD_TITLE_CHARS)
         now, thread_id = time.time(), uuid.uuid4().hex
         with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO agent_threads(id,profile_id,title,created_at,updated_at) VALUES(?,?,?,?,?)",
-                (thread_id, profile_id, title, now, now),
+            conn.execute("BEGIN IMMEDIATE")
+            cur = conn.execute(
+                "INSERT INTO agent_threads(id,profile_id,title,created_at,updated_at) "
+                "SELECT ?,?,?,?,? WHERE EXISTS "
+                "(SELECT 1 FROM agent_profiles WHERE id=? AND archived_at IS NULL)",
+                (thread_id, profile_id, title, now, now, profile_id),
             )
+            if cur.rowcount != 1:
+                conn.rollback()
+                raise ProfileError("active agent profile not found")
+            conn.commit()
         return {"id": thread_id, "profile_id": profile_id, "title": title,
                 "created_at": now, "updated_at": now, "archived": False}
 

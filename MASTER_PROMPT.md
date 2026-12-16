@@ -44,7 +44,7 @@ point at a bigger tool-calling model (e.g. the Qwen3.5 9B/27B class) with one en
 Avrone/
 ├── avrone/                 # the package
 │   ├── __init__.py              AVRONE: a self-hosted, multi-agent chat and search system.
-│   ├── agent_profiles.py       User-defined Avrone agent profiles and durable conversation threads.
+│   ├── agent_profiles.py        User-defined agent profiles and durable conversation threads.
 │   ├── agentcontainer.py        Persistent, per-agent containers ("agent homes") for the Docker runner.
 │   ├── agentfs.py               Per-agent persistent filesystem workspaces.
 │   ├── agentfs_tools.py         Agent file tools confined to the agent's OWN persistent dir (workspace/agents/<id>/).

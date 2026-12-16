@@ -592,7 +592,7 @@ async def agent_profile_memory_save(profile_id: str, body: AgentMemoryIn, reques
     return {"saved": True, "key": record["key"], "value": value, "profile_id": profile_id}
 
 
-@app.delete("/api/agent-profiles/{profile_id}/memory/{key}")
+@app.delete("/api/agent-profiles/{profile_id}/memory")
 async def agent_profile_memory_delete(profile_id: str, key: str, request: Request,
                                       x_admin_token: str | None = Header(default=None)):
     require_local(request, x_admin_token)

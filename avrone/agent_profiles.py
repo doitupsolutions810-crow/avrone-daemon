@@ -157,7 +157,7 @@ class AgentProfileStore:
         }
 
     def list_profiles(self, include_archived: bool = False) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with self._db() as conn:
             if include_archived:
                 rows = conn.execute(
                     "SELECT * FROM agent_profiles ORDER BY archived_at IS NOT NULL, updated_at DESC"
@@ -171,7 +171,7 @@ class AgentProfileStore:
     def get_profile(self, profile_id: str, include_archived: bool = False) -> dict[str, Any] | None:
         if not isinstance(profile_id, str) or not profile_id.isascii() or len(profile_id) > 80:
             return None
-        with self._connect() as conn:
+        with self._db() as conn:
             row = conn.execute(
                 "SELECT * FROM agent_profiles WHERE id=?" + ("" if include_archived else " AND archived_at IS NULL"),
                 (profile_id,),
@@ -189,7 +189,7 @@ class AgentProfileStore:
         now = time.time()
         profile_id = "agent-" + uuid.uuid4().hex[:24]
         try:
-            with self._connect() as conn:
+            with self._db() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 count = conn.execute(
                     "SELECT COUNT(*) FROM agent_profiles WHERE archived_at IS NULL"
@@ -237,7 +237,7 @@ class AgentProfileStore:
         assignments = ",".join(f"{key}=?" for key in updates)
         values = list(updates.values()) + [profile_id]
         try:
-            with self._connect() as conn:
+            with self._db() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
                     f"UPDATE agent_profiles SET {assignments} WHERE id=? AND archived_at IS NULL", values
@@ -250,7 +250,7 @@ class AgentProfileStore:
 
     def archive_profile(self, profile_id: str) -> bool:
         now = time.time()
-        with self._connect() as conn:
+        with self._db() as conn:
             conn.execute("BEGIN IMMEDIATE")
             cur = conn.execute(
                 "UPDATE agent_profiles SET archived_at=?,updated_at=? "
@@ -265,7 +265,7 @@ class AgentProfileStore:
             raise ProfileError("active agent profile not found")
         title = _clean_text(title or "New conversation", "title", MAX_THREAD_TITLE_CHARS)
         now, thread_id = time.time(), uuid.uuid4().hex
-        with self._connect() as conn:
+        with self._db() as conn:
             conn.execute("BEGIN IMMEDIATE")
             cur = conn.execute(
                 "INSERT INTO agent_threads(id,profile_id,title,created_at,updated_at) "
@@ -282,7 +282,7 @@ class AgentProfileStore:
 
     def list_threads(self, profile_id: str, limit: int = 50) -> list[dict[str, Any]]:
         limit = max(1, min(100, int(limit)))
-        with self._connect() as conn:
+        with self._db() as conn:
             rows = conn.execute(
                 "SELECT * FROM agent_threads WHERE profile_id=? AND archived_at IS NULL "
                 "ORDER BY updated_at DESC LIMIT ?", (profile_id, limit)
@@ -294,7 +294,7 @@ class AgentProfileStore:
     def get_thread(self, thread_id: str, include_archived: bool = False) -> dict[str, Any] | None:
         if not isinstance(thread_id, str) or not thread_id.isascii() or len(thread_id) > 80:
             return None
-        with self._connect() as conn:
+        with self._db() as conn:
             row = conn.execute(
                 "SELECT * FROM agent_threads WHERE id=?" + ("" if include_archived else " AND archived_at IS NULL"),
                 (thread_id,),
@@ -307,7 +307,7 @@ class AgentProfileStore:
 
     def thread_messages(self, thread_id: str, limit: int = 200) -> list[dict[str, Any]]:
         limit = max(1, min(500, int(limit)))
-        with self._connect() as conn:
+        with self._db() as conn:
             rows = conn.execute(
                 "SELECT id,role,content,run_id,created_at FROM agent_messages "
                 "WHERE thread_id=? ORDER BY id DESC LIMIT ?", (thread_id, limit)
@@ -321,7 +321,7 @@ class AgentProfileStore:
             raise ProfileError("message role is invalid")
         content = _clean_text(content, "message", MAX_MESSAGE_CHARS, allow_empty=True)
         now = time.time()
-        with self._connect() as conn:
+        with self._db() as conn:
             conn.execute("BEGIN IMMEDIATE")
             cur = conn.execute(
                 "INSERT INTO agent_messages(thread_id,role,content,run_id,created_at) "
@@ -347,7 +347,7 @@ class AgentProfileStore:
                 "content": content, "run_id": str(run_id or "")[:128], "created_at": now}
 
     def archive_thread(self, thread_id: str) -> bool:
-        with self._connect() as conn:
+        with self._db() as conn:
             conn.execute("BEGIN IMMEDIATE")
             cur = conn.execute(
                 "UPDATE agent_threads SET archived_at=?,updated_at=? "

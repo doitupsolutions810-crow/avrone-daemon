@@ -50,7 +50,7 @@ def test_profiles_memory_threads_and_archive(studio_client):
     assert details["thread"]["profile_id"] == profile["id"]
     assert details["messages"] == []
 
-    deleted = studio_client.delete(f"/api/agent-profiles/{profile['id']}/memory/method")
+    deleted = studio_client.delete(f"/api/agent-profiles/{profile['id']}/memory?key=method")
     assert deleted.status_code == 200
     archived = studio_client.delete(f"/api/agent-profiles/{profile['id']}")
     assert archived.status_code == 200

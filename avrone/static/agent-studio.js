@@ -1,6 +1,7 @@
 (function () {
 "use strict";
 var $ = function (s) { return document.querySelector(s); };
+const agents = Object.create(null);
 var state = { profiles: [], baseSets: {}, profileId: "", editingProfileId: "", threadId: "",
   busy: false, voiceMode: false, speaking: false, recognition: null,
   voiceStatus: { elevenlabs: false }, notifications: false, activeAudio: null, eventSocket: null };
@@ -42,7 +43,7 @@ function formatTime(value) {
   var date = new Date(Number(value) * 1000);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
 }
-function currentProfile() { return state.profiles.find(function (p) { return p.id === state.profileId; }) || null; }
+function currentProfile() { return Object.prototype.hasOwnProperty.call(agents, state.profileId) ? agents[state.profileId] : null; }
 function addMessage(role, text, meta) {
   var bubble = make("div", "message " + role, text);
   if (meta) bubble.append(make("div", "message-meta", meta));
@@ -124,6 +125,8 @@ function editProfile(id) {
 async function loadProfiles() {
   var result = await api("/api/agent-profiles");
   state.profiles = result.profiles || []; state.baseSets = result.base_sets || {};
+  Object.keys(agents).forEach(function (id) { delete agents[id]; });
+  state.profiles.forEach(function (profile) { if (profile && typeof profile.id === "string") agents[profile.id] = profile; });
   var saved = localStorage.getItem("avrone_active_profile") || "";
   if (!state.profiles.some(function (p) { return p.id === state.profileId; }))
     state.profileId = state.profiles.some(function (p) { return p.id === saved; }) ? saved : (state.profiles[0] ? state.profiles[0].id : "");

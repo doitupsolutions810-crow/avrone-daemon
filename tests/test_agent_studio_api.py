@@ -112,11 +112,6 @@ def test_agent_chat_reuses_stable_profile_identity_and_thread_context(studio_cli
     assert "cannot grant tools" in second_agent_call[2]["system"]
 
 
-@pytest.mark.parametrize("body,status", [
-    ({"message": "x", "mode": "agent"}, 400),
-    ({"message": "x", "mode": "chat", "agent_profile_id": "agent-abcd"}, 400),
-    ({"message": "x", "mode": "agent", "agent_profile_id": "missing-profile"}, 404),
-])
 def test_agent_mode_rejects_empty_message(studio_client):
     profile = studio_client.post("/api/agent-profiles", json={"name": "Empty Input Guard"}).json()["profile"]
     response = studio_client.post("/api/chat", json={
@@ -125,6 +120,11 @@ def test_agent_mode_rejects_empty_message(studio_client):
     assert response.status_code == 422
     assert "must not be empty" in response.json()["detail"]
 
+@pytest.mark.parametrize("body,status", [
+    ({"message": "x", "mode": "agent"}, 400),
+    ({"message": "x", "mode": "chat", "agent_profile_id": "agent-abcd"}, 400),
+    ({"message": "x", "mode": "agent", "agent_profile_id": "missing-profile"}, 404),
+])
 def test_agent_mode_requires_valid_profile_binding(studio_client, body, status):
     response = studio_client.post("/api/chat", json=body)
     assert response.status_code == status

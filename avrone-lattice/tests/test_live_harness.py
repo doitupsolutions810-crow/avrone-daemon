@@ -747,3 +747,24 @@ def test_dialogue_knowledge_reads_the_actual_queue_index(monkeypatch):
     finally:
         agent_api.monitor.queue._history.clear()
         agent_api.monitor.queue._knowledge_index.clear()
+
+
+
+def test_dialogue_payload_redacts_credentials_from_safe_fields():
+    from agent_api import _safe_dialogue_payload
+    from lattice_core import MessageType
+
+    safe = _safe_dialogue_payload(
+        MessageType.KNOWLEDGE,
+        {
+            "topic": "status",
+            "title": "Bearer abcdefghijklmnop",
+            "source": "token=secret-value",
+            "url": "https://example.com/research?api_key=secret-value",
+        },
+    )
+    serialized = json.dumps(safe)
+    assert "abcdefghijklmnop" not in serialized
+    assert "secret-value" not in serialized
+    assert "[REDACTED]" in serialized
+    assert safe["url"] == "https://example.com/research"

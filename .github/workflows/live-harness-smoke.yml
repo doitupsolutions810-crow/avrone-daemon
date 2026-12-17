@@ -31,7 +31,9 @@ jobs:
         env:
           AVRONE_GH_TOKEN: ${{ secrets.AVRONE_GH_TOKEN || ''}}
           SESSION_DURATION: ${{ github.event.inputs.duration || '120'}}
+          AVRONE_WORK_DIR: ${{ github.workspace }}/avrone-lattice-work
         run: |
+          cd avrone-lattice
           python live_harness.py --duration $SESSION_DURATION --smoke
 
       - name: Upload collusion log artifact

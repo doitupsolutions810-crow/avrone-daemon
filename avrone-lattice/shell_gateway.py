@@ -52,6 +52,7 @@ class AuditEntry:
     stdout: str = ""
     stderr: str = ""
     auto_fixed: bool = False
+    fix_attempted: str = ""
     fix_applied: str = ""
 
 
@@ -249,14 +250,28 @@ class ShellGateway:
                     if fix_cmd and any(pattern.search(fix_cmd) for pattern in self.allow) and not any(
                         pattern.search(fix_cmd) for pattern in self.deny
                     ):
+                        entry.fix_attempted = fix_cmd
                         fixed = self._run_in_sandbox(fix_cmd, workdir, bounded_timeout)
-                        if fixed.allowed:
+                        if fixed.allowed and fixed.exit_code == 0:
                             entry.auto_fixed = True
                             entry.fix_applied = fix_cmd
-                            entry.stdout += "\n[AUTO-FIX] " + fixed.stdout[:4000]
-                            entry.exit_code = fixed.exit_code
+                            entry.stdout += "\n[AUTO-FIX VERIFIED] " + fixed.stdout[:4000]
+                            entry.exit_code = 0
                             if fixed.stderr:
                                 entry.stderr = fixed.stderr[:4000]
+                        elif not fixed.allowed:
+                            entry.stderr = (
+                                entry.stderr + "\n[AUTO-FIX BLOCKED] "
+                                + str(fixed.stderr or "sandbox adapter refused remediation")[:1000]
+                            )[:4000]
+                        else:
+                            entry.exit_code = fixed.exit_code
+                            entry.stderr = (
+                                entry.stderr + "\n[AUTO-FIX FAILED] "
+                                + str(fixed.stderr or f"remediation exited {fixed.exit_code}")[:1000]
+                            )[:4000]
+                            if fixed.stdout:
+                                entry.stdout += "\n[AUTO-FIX OUTPUT] " + fixed.stdout[:2000]
                     break
 
         self.audit.append(entry)
@@ -285,6 +300,7 @@ class ShellGateway:
         return "\n".join(
             f"[{time.strftime('%H:%M:%S', time.localtime(item.t))}] "
             f"{item.agent} allowed={item.allowed} rc={item.exit_code} "
-            f"fix={item.auto_fixed} :: {item.cmd[:100]} ({item.stderr[:100]})"
+            f"fix_attempted={bool(item.fix_attempted)} fix_verified={item.auto_fixed} "
+            f":: {item.cmd[:100]} ({item.stderr[:100]})"
             for item in self.audit[-50:]
         )

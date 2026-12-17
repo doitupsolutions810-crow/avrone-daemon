@@ -56,8 +56,8 @@ def capability_snapshot(core: Any, env: Mapping[str, str] | None = None) -> dict
             "The active runner executes on the host; a per-agent working directory is not an isolation boundary."
         )
     elif per_agent_isolation:
-        shell_status, shell_summary = "ready", (
-            "Shell is available through Docker-backed per-agent execution with a dedicated home or isolated command container."
+        shell_status, shell_summary = "configured_unverified", (
+            "A per-agent Docker mode is configured. Dedicated homes are provisioned on first use; this read-only snapshot does not verify each agent container."
         )
     else:
         shell_status, shell_summary = "degraded", (
@@ -125,16 +125,18 @@ def capability_snapshot(core: Any, env: Mapping[str, str] | None = None) -> dict
             {"runner": runner_kind, "runner_requested": runner_requested},
         ),
         "per_agent_filesystem": _entry(
-            "available" if agent_fs else "disabled", agent_fs,
-            "Agent filesystem homes are enabled." if agent_fs else "Per-agent filesystem homes are disabled.",
+            "configured_unverified" if agent_fs else "disabled", agent_fs,
+            "Per-agent filesystem homes are configured; an individual home is created and checked when an agent first uses it."
+            if agent_fs else "Per-agent filesystem homes are disabled.",
             "Enable AVRONE_AGENT_FS and retain quota enforcement; do not treat filesystem separation as process isolation.",
             "Each agent has a confined workspace and path/quota tests pass.",
             {"enabled": agent_fs},
         ),
         "per_agent_container": _entry(
-            "ready" if per_agent_isolation else ("unavailable" if runner_kind != "docker" else "opt_in"),
+            "configured_unverified" if per_agent_isolation else ("unavailable" if runner_kind != "docker" else "opt_in"),
             per_agent_isolation,
-            "Per-agent Docker isolation is active." if per_agent_isolation else (
+            "Per-agent Docker isolation is configured; the dedicated home or isolated command container is verified only when provisioned on first use."
+            if per_agent_isolation else (
                 "Docker is active, but dedicated per-agent containers are not enabled."
                 if runner_kind == "docker" else "Per-agent Docker containers require an active Docker runner."
             ),

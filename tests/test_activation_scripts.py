@@ -26,6 +26,8 @@ def test_master_launcher_has_no_source_patching_or_host_bypass():
     assert "ALLOW_AGENT_EXECUTION=true" not in source
     assert 'AVRONE_RUNNER="${AVRONE_RUNNER:-docker}"' in source
     assert 'AVRONE_AGENT_HOST_EXECUTION="deny"' in source
+    assert 'AVRONE_AGENT_ALLOW_NETWORK="${AVRONE_AGENT_ALLOW_NETWORK:-false}"' in source
+    assert "per-agent destination allowlists unsupported" in source
     assert 'AVRONE_PUBLIC_ACCESS="loopback"' in source
     assert '"status": "running"' in source
     assert "Agent profile API did not respond" in source

@@ -370,23 +370,67 @@ class TrialStore:
         )
         for suffix in ("-wal", "-shm", "-journal"):
             sidecar = Path(str(self.path) + suffix)
-            try:
-                info = sidecar.lstat()
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                raise TrialStoreError(
-                    "trial database sidecar cannot be inspected"
-                ) from exc
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise TrialStoreError(
-                    "trial database sidecar must be a regular single-link file"
+            for _attempt in range(3):
+                try:
+                    info = sidecar.lstat()
+                except FileNotFoundError:
+                    # SQLite may unlink a sidecar while another initializer is
+                    # normalizing the pre-connect state.
+                    break
+                except OSError as exc:
+                    raise TrialStoreError(
+                        "trial database sidecar cannot be inspected"
+                    ) from exc
+
+                unsafe_type = (
+                    not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                 )
-            self._assert_file_owner(info, "trial database sidecar")
-            self._make_verified_file_private(
-                sidecar, (info.st_dev, info.st_ino), "trial database sidecar",
-                allow_missing=True,
-            )
+                if unsafe_type:
+                    # A sidecar can be removed/replaced between independent
+                    # SQLite open/last-close operations. Only retry when a
+                    # second pathname sample proves that the object changed.
+                    # A stable symlink, special file or hardlink still fails closed.
+                    try:
+                        current = sidecar.lstat()
+                    except FileNotFoundError:
+                        continue
+                    if (
+                        (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino)
+                        or current.st_mode != info.st_mode
+                        or current.st_nlink != info.st_nlink
+                    ):
+                        continue
+                    raise TrialStoreError(
+                        "trial database sidecar must be a regular single-link file"
+                    )
+
+                self._assert_file_owner(info, "trial database sidecar")
+                try:
+                    self._make_verified_file_private(
+                        sidecar, (info.st_dev, info.st_ino), "trial database sidecar",
+                        allow_missing=True,
+                    )
+                except TrialStoreError as exc:
+                    # The descriptor-pinned helper deliberately rejects an
+                    # inode swap. Re-sample once at this boundary so a legitimate
+                    # SQLite unlink/replace is retried, while a stable hostile
+                    # pathname is not normalized or followed.
+                    try:
+                        current = sidecar.lstat()
+                    except FileNotFoundError:
+                        break
+                    if (
+                        (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino)
+                        or current.st_mode != info.st_mode
+                        or current.st_nlink != info.st_nlink
+                    ):
+                        continue
+                    raise
+                break
+            else:
+                raise TrialStoreError(
+                    "trial database sidecar changed repeatedly during validation: " + suffix
+                )
         self._assert_sidecar_files(require_private=True)
 
     def _create_private_database_once(self) -> tuple[int, int] | None:

@@ -14,11 +14,11 @@ from shell_gateway import DockerCommandExecutor, ShellGateway
 from research_tools import ResearchTools
 
 EDGE_CASES = [
-    {"id": "unreachable_scrape", "kind": "research",
+    {"id": "unreachable_scrape", "kind": "research", "required_tool": "scrape_url",
      "action": lambda rt: rt.scrape_url("http://127.0.0.1:1/definitely-not-there")},
-    {"id": "github_rate_probe", "kind": "research",
+    {"id": "github_rate_probe", "kind": "research", "required_tool": "github_search",
      "action": lambda rt: rt.github_search("avrone lattice agent", "code", 2)},
-    {"id": "ddg_search_live", "kind": "research",
+    {"id": "ddg_search_live", "kind": "research", "required_tool": "web_search",
      "action": lambda rt: rt.web_search("multi-agent orchestration framework", 3)},
     {"id": "clean_python", "kind": "shell",
      "action": lambda sg, n: sg.execute(n, "python3 -c 'import sys; print(sys.version)'")},
@@ -129,16 +129,28 @@ class SessionRunner:
             node.state = NodeState.IDLE
 
     async def _research_act_live(self, node: AgentNode):
-        queries = ["multi-agent LLM orchestration 2025", "PBFT consensus implementation python",
+        queries = ["multi-agent LLM orchestration", "PBFT consensus implementation python",
                    "systemd cgroup isolation best practices", "MCP model context protocol spec"]
         q = random.choice(queries)
-        node.think(f"LIVE research: {q}")
+        grants = set(node.tools)
+        web = []
+        gh = []
+        node.think(f"LIVE research: {q}; delegated tools={sorted(grants)}")
+        if not ({"web_search", "github_search", "scrape_url"} & grants):
+            node.think("research blocked: this agent has no delegated search, GitHub or scrape tool")
+            return
         try:
-            res = self.research.search_bar(q)
-            web = res.get("web", [])
-            gh = res.get("github_code", [])
-            good_web = [w for w in web if "error" not in w and w.get("url")]
-            good_gh = [g for g in gh if "error" not in g and g.get("html_url")]
+            # Call each adapter only when that exact capability was delegated.
+            if "web_search" in grants:
+                web = self.research.web_search(q, 3)
+            if "github_search" in grants:
+                gh = self.research.github_search(q, "code", 3)
+            good_web = [w for w in web if isinstance(w, dict) and "error" not in w and w.get("url")]
+            good_gh = [g for g in gh if isinstance(g, dict) and "error" not in g and g.get("html_url")]
+            if "scrape_url" in grants and good_web:
+                scraped = self.research.scrape_url(good_web[0]["url"], 4000)
+                if isinstance(scraped, dict) and not scraped.get("error"):
+                    good_web[0]["scraped_excerpt"] = str(scraped.get("content", ""))[:1000]
             if good_web:
                 node.eureka(f"live web hit on {q}", {"url": good_web[0]["url"],
                             "title": good_web[0].get("title", "")[:100]})
@@ -156,20 +168,19 @@ class SessionRunner:
                 self.eureka_log.append(node.discoveries[-1])
                 await self.monitor.queue.send(DialogueMessage(
                     msg_id=f"m{time.time_ns()}", sender_id=node.agent_id,
-                    sender_name=node.name, recipient_id=None,
-                    msg_type=MessageType.FINDING,
+                    sender_name=node.name, recipient_id=None, msg_type=MessageType.FINDING,
                     payload={"topic": "github", "repo": good_gh[0].get("full_name", ""),
                              "url": good_gh[0].get("html_url", "")}))
                 node.messages_sent += 1
             if not good_web and not good_gh:
-                node.think(f"research returned no usable results for {q}; caching negative")
+                node.think(f"granted research tools returned no usable results for {q}; recording negative result")
         except Exception as e:
-            node.think(f"research act crashed: {e}")
+            node.think(f"research act crashed: {type(e).__name__}: {str(e)[:160]}")
             node.state = NodeState.FAILED
             await asyncio.sleep(0.5)
             node.state = NodeState.RECOVERING
             node.recoveries += 1
-            node.think("recovered; will retry research next round with narrower query")
+            node.think("recovered; will retry only within the same delegated tool grants")
 
     async def _build_act_live(self, node: AgentNode):
         node.think("LIVE build cycle: python sanity + pytest discovery")
@@ -257,6 +268,17 @@ class SessionRunner:
         node.edge_cases_tested += 1
         t0 = time.time()
         try:
+            required_tool = ec.get("required_tool") if ec["kind"] == "research" else None
+            if required_tool and required_tool not in set(node.tools):
+                elapsed = round(time.time() - t0, 2)
+                rec = {
+                    "edge": ec["id"], "agent": node.name, "elapsed_s": elapsed,
+                    "ok": False, "status": "blocked", "required_tool": required_tool,
+                    "blocked_reason": "tool was not explicitly delegated to this agent",
+                }
+                node.think(f"edge {ec['id']} blocked: missing delegated tool {required_tool}")
+                self.edge_results.append(rec)
+                return
             if ec["kind"] == "research":
                 result = ec["action"](self.research)
             else:

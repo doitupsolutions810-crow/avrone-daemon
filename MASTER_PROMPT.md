@@ -55,6 +55,7 @@ Avrone/
 │   ├── bridge.py                Learning bridge: a run-scoped blackboard where agents among agents conclude together.
 │   ├── capgate.py               capgate: capability-scoped tool calls + a tamper-evident receipt chain (opt-in).
 │   ├── capgate_head_attest.py   capgate_head_attest: forward capgate's signed head to attested-history (the Descent IX bridge).
+│   ├── capabilities.py          Read-only runtime capability and mitigation registry.
 │   ├── checkpoint.py            Checkpoint / resume for long squad and deep runs.
 │   ├── cli.py                   avrone-cli: run AVRONE headless from a terminal or a script.
 │   ├── codex.py                 Eternal CodeX: the event bus and the permanent agent action log.
@@ -114,7 +115,7 @@ Avrone/
 │   ├── trial_receiver.py        Durable, idempotent receiver for authenticated AVRONE trial envelopes.
 │   ├── trinity.py               Trinity Core: the daemon kernel that orchestrates agents.
 ├── skills/                 # 33 agent skills, one SKILL.md each
-├── tests/                  # 446 test files, offline by default
+├── tests/                  # 447 test files, offline by default
 ├── tools/
 │   ├── agent_robust_fuzz.py
 │   ├── make_master_prompt.py

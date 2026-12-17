@@ -58,11 +58,19 @@ def test_inbox_reaches_live_agent(tmp_path, monkeypatch):
         async def spy(messages, **kw):
             seen.append(messages[-1]["content"])
             if len(seen) == 1:  # while the agent is mid-run, the operator messages it
-                assert core.message_agent(next(iter(core.active)), "also build api.py", "root/operator")
+                assert core.message_agent(
+                    next(iter(core.active)), "also build api.py", "root/operator",
+                    message_type="handoff", run_id="r1", message_id="test-handoff-1"
+                )
             return await orig(messages, **kw)
         core._chat = spy
         await core.run_agent("r1", "Builder", "build app")
+        events = core.codex.replay("r1")
         await run_cleanups(cleanups)
-        return seen
-    seen = asyncio.run(go())
-    assert any("MESSAGE FROM root/operator: also build api.py" in s for s in seen)
+        return seen, events
+    seen, events = asyncio.run(go())
+    assert any("MESSAGE FROM root/operator: also build api.py [type: handoff]" in s for s in seen)
+    received = [e for e in events if e.get("kind") == "agent.message_received"]
+    assert len(received) == 1
+    assert received[0]["data"]["message_id"] == "test-handoff-1"
+    assert received[0]["data"]["message_type"] == "handoff"

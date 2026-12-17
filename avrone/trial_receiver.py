@@ -825,55 +825,59 @@ class TrialStore:
         fd = None
         locked = False
         try:
-            self._assert_no_symlink_components(self.path.parent, "trial data directory")
-            self._assert_private_parent()
-            flags = os.O_RDWR | os.O_CREAT | nofollow | getattr(os, "O_CLOEXEC", 0)
-            fd = os.open(lock_path, flags, 0o600)
-            info = os.fstat(fd)
-            identity = (info.st_dev, info.st_ino)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise TrialStoreError(
-                    "trial initialization lock must be a regular single-link file"
-                )
-            self._assert_file_owner(info, "trial initialization lock")
-            os.fchmod(fd, 0o600)
-            current = lock_path.lstat()
-            if ((current.st_dev, current.st_ino) != identity
-                    or not stat.S_ISREG(current.st_mode)
-                    or current.st_nlink != 1
-                    or stat.S_IMODE(current.st_mode) != 0o600):
-                raise TrialStoreError("trial initialization lock identity or permissions changed")
+            try:
+                self._assert_no_symlink_components(self.path.parent, "trial data directory")
+                self._assert_private_parent()
+                flags = os.O_RDWR | os.O_CREAT | nofollow | getattr(os, "O_CLOEXEC", 0)
+                fd = os.open(lock_path, flags, 0o600)
+                info = os.fstat(fd)
+                identity = (info.st_dev, info.st_ino)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise TrialStoreError(
+                        "trial initialization lock must be a regular single-link file"
+                    )
+                self._assert_file_owner(info, "trial initialization lock")
+                os.fchmod(fd, 0o600)
+                current = lock_path.lstat()
+                if ((current.st_dev, current.st_ino) != identity
+                        or not stat.S_ISREG(current.st_mode)
+                        or current.st_nlink != 1
+                        or stat.S_IMODE(current.st_mode) != 0o600):
+                    raise TrialStoreError("trial initialization lock identity or permissions changed")
 
-            deadline = time.monotonic() + INITIALIZATION_LOCK_TIMEOUT_SECONDS
-            delay = INITIALIZATION_LOCK_RETRY_INITIAL_SECONDS
-            while True:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    locked = True
-                    break
-                except OSError as exc:
-                    if exc.errno not in (errno.EACCES, errno.EAGAIN):
-                        raise
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise TrialStoreError("trial database initialization lock timed out") from exc
-                    time.sleep(min(delay, remaining))
-                    delay = min(delay * 2, INITIALIZATION_LOCK_RETRY_MAX_SECONDS)
+                deadline = time.monotonic() + INITIALIZATION_LOCK_TIMEOUT_SECONDS
+                delay = INITIALIZATION_LOCK_RETRY_INITIAL_SECONDS
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        locked = True
+                        break
+                    except OSError as exc:
+                        if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                            raise
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TrialStoreError("trial database initialization lock timed out") from exc
+                        time.sleep(min(delay, remaining))
+                        delay = min(delay * 2, INITIALIZATION_LOCK_RETRY_MAX_SECONDS)
 
-            # Recheck after waiting; never trust a replaced lock path or parent.
-            self._assert_private_parent()
-            after = os.fstat(fd)
-            named = lock_path.lstat()
-            if ((after.st_dev, after.st_ino) != identity
-                    or (named.st_dev, named.st_ino) != identity
-                    or stat.S_IMODE(after.st_mode) != 0o600
-                    or named.st_nlink != 1):
-                raise TrialStoreError("trial initialization lock changed while waiting")
+                # Recheck after waiting; never trust a replaced lock path or parent.
+                self._assert_private_parent()
+                after = os.fstat(fd)
+                named = lock_path.lstat()
+                if ((after.st_dev, after.st_ino) != identity
+                        or (named.st_dev, named.st_ino) != identity
+                        or stat.S_IMODE(after.st_mode) != 0o600
+                        or named.st_nlink != 1):
+                    raise TrialStoreError("trial initialization lock changed while waiting")
+            except TrialStoreError:
+                raise
+            except OSError as exc:
+                raise TrialStoreError("trial database initialization lock is unavailable") from exc
+
+            # Exceptions from initialization itself propagate unchanged; only setup errors above
+            # are translated into lock-specific failures.
             yield
-        except TrialStoreError:
-            raise
-        except OSError as exc:
-            raise TrialStoreError("trial database initialization lock is unavailable") from exc
         finally:
             if fd is not None:
                 if locked:

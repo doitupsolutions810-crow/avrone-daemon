@@ -5,7 +5,10 @@ Each profile id is also its stable agent/memory namespace in Trinity.
 """
 from __future__ import annotations
 
+import fcntl
+import os
 import sqlite3
+import stat
 import threading
 from contextlib import contextmanager
 import time
@@ -75,20 +78,115 @@ class AgentProfileStore:
 
     def __init__(self, data_dir: Path | str):
         root = Path(data_dir)
-        root.mkdir(parents=True, exist_ok=True)
-        if root.is_symlink() or not root.is_dir():
-            raise ProfileError("agent profile data directory is not a regular directory")
+        try:
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            info = root.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+                raise ProfileError("agent profile data directory must be an owned, real directory")
+            # Profile instructions and transcripts are private installation data.
+            os.chmod(root, 0o700)
+        except OSError as exc:
+            raise ProfileError("agent profile data directory is unavailable or unsafe") from exc
         self.path = root / "agent_profiles.sqlite3"
-        if self.path.is_symlink():
-            raise ProfileError("agent profile database may not be a symlink")
+        self._init_lock_path = root / ".agent_profiles.init.lock"
         self._init_guard = threading.Lock()
         self._initialized = False
         self._ensure_schema()
 
+    @staticmethod
+    def _open_private_regular(path: Path, label: str, *, create: bool) -> int | None:
+        """Open without following symlinks and pin a private, single-link regular file."""
+        flags = (
+            os.O_RDWR
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+        )
+        if create:
+            flags |= os.O_CREAT
+        expected_uid = os.geteuid()
+        for _attempt in range(16):
+            try:
+                before = path.lstat()
+            except FileNotFoundError:
+                before = None
+            except OSError as exc:
+                raise ProfileError(f"{label} cannot be inspected") from exc
+
+            if before is not None and (
+                not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+            ):
+                try:
+                    current = path.lstat()
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    raise ProfileError(f"{label} cannot be revalidated") from exc
+                snapshot = (before.st_dev, before.st_ino, before.st_mode, before.st_nlink)
+                latest = (current.st_dev, current.st_ino, current.st_mode, current.st_nlink)
+                if latest != snapshot:
+                    continue
+                raise ProfileError(f"{label} must be a regular single-link file")
+
+            try:
+                fd = os.open(path, flags, 0o600)
+            except FileNotFoundError:
+                if create:
+                    continue
+                return None
+            except OSError as exc:
+                raise ProfileError(f"{label} cannot be opened safely") from exc
+
+            keep_fd = False
+            try:
+                opened = os.fstat(fd)
+                if (
+                    not stat.S_ISREG(opened.st_mode)
+                    or opened.st_nlink != 1
+                    or opened.st_uid != expected_uid
+                ):
+                    raise ProfileError(f"{label} must be owned by this user and have one regular-file link")
+                if before is not None and (opened.st_dev, opened.st_ino) != (
+                    before.st_dev, before.st_ino
+                ):
+                    continue
+                os.fchmod(fd, 0o600)
+                try:
+                    current = path.lstat()
+                except FileNotFoundError:
+                    continue
+                if (
+                    stat.S_ISREG(current.st_mode)
+                    and current.st_nlink == 1
+                    and current.st_uid == expected_uid
+                    and (current.st_dev, current.st_ino) == (opened.st_dev, opened.st_ino)
+                ):
+                    keep_fd = True
+                    return fd
+            except OSError as exc:
+                raise ProfileError(f"{label} permissions cannot be secured") from exc
+            finally:
+                if not keep_fd:
+                    os.close(fd)
+        raise ProfileError(f"{label} changed repeatedly during secure initialization")
+
+    def _secure_sidecars(self) -> None:
+        for suffix in ("-wal", "-shm", "-journal"):
+            fd = self._open_private_regular(
+                Path(str(self.path) + suffix), "agent profile SQLite sidecar", create=False
+            )
+            if fd is not None:
+                os.close(fd)
+
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=5.0, isolation_level=None)
+        fd = self._open_private_regular(self.path, "agent profile database", create=True)
+        assert fd is not None
+        try:
+            conn = sqlite3.connect(self.path, timeout=10.0, isolation_level=None)
+        finally:
+            os.close(fd)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA busy_timeout=10000")
         conn.execute("PRAGMA foreign_keys=ON")
         return conn
 
@@ -98,7 +196,10 @@ class AgentProfileStore:
         try:
             yield conn
         finally:
-            conn.close()
+            try:
+                self._secure_sidecars()
+            finally:
+                conn.close()
 
     def _ensure_schema(self) -> None:
         if self._initialized:
@@ -106,9 +207,15 @@ class AgentProfileStore:
         with self._init_guard:
             if self._initialized:
                 return
-            with self._db() as conn:
-                conn.execute("PRAGMA journal_mode=WAL")
-                conn.executescript("""
+            lock_fd = self._open_private_regular(
+                self._init_lock_path, "agent profile initialization lock", create=True
+            )
+            assert lock_fd is not None
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX)
+                with self._db() as conn:
+                    conn.execute("PRAGMA journal_mode=WAL")
+                    conn.executescript("""
                     CREATE TABLE IF NOT EXISTS agent_profiles (
                         id TEXT PRIMARY KEY,
                         name TEXT NOT NULL,
@@ -144,7 +251,14 @@ class AgentProfileStore:
                     CREATE INDEX IF NOT EXISTS agent_messages_thread_id
                         ON agent_messages(thread_id, id);
                 """)
-            self._initialized = True
+                conn.commit()
+                self._secure_sidecars()
+                self._initialized = True
+            finally:
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(lock_fd)
 
     @staticmethod
     def _profile(row: sqlite3.Row | None) -> dict[str, Any] | None:

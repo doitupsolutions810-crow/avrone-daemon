@@ -171,7 +171,8 @@ class SessionRunner:
         if e1.exit_code == 0:
             node.think(f"python ok: {e1.stdout.strip()[:80]}")
         else:
-            node.think(f"python failed rc={e1.exit_code} fix={e1.fix_applied} err={e1.stderr[:100]}")
+            node.think(f"python failed rc={e1.exit_code} fix_attempted={e1.fix_attempted} "
+                       f"verified_fix={e1.fix_applied} err={e1.stderr[:100]}")
             if e1.auto_fixed:
                 node.fixes_applied += 1
                 node.eureka("auto-fix healed a build failure", {"fix": e1.fix_applied, "rc_after": e1.exit_code})
@@ -214,15 +215,24 @@ class SessionRunner:
         audit = self.shell.audit
         blocked = [a for a in audit if not a.allowed]
         fixed = [a for a in audit if a.auto_fixed]
-        if blocked:
+        fix_attempts = [a for a in audit if a.fix_attempted]
+        failed_fixes = [a for a in fix_attempts if not a.auto_fixed]
+        if blocked or fix_attempts:
             node.eureka(f"LIVE caught {len(blocked)} blocked shell attempts", 
                         {"latest": blocked[-1].cmd[:100], "reason": blocked[-1].stderr[:80]})
             self.eureka_log.append(node.discoveries[-1])
             await self.monitor.queue.send(DialogueMessage(
                 msg_id=f"m{time.time_ns()}", sender_id=node.agent_id, sender_name=node.name,
                 recipient_id=None, msg_type=MessageType.FINDING,
-                payload={"topic": "security", "blocked": len(blocked), "auto_fixed": len(fixed),
-                         "sample_blocked": blocked[-1].cmd[:120]}))
+                payload={
+                    "topic": "security",
+                    "blocked": len(blocked),
+                    "auto_fix_attempted": len(fix_attempts),
+                    "auto_fixed_verified": len(fixed),
+                    "auto_fix_failed_or_blocked": len(failed_fixes),
+                    "sample_blocked": blocked[-1].cmd[:120] if blocked else "",
+                    "sample_fix_failure": failed_fixes[-1].stderr[:160] if failed_fixes else "",
+                }))
             node.messages_sent += 1
         node.edge_cases_tested += 1
 
@@ -246,8 +256,13 @@ class SessionRunner:
                     rec["blocked_reason"] = str(result.stderr)[:240]
             if ec["kind"] == "shell" and hasattr(result, "exit_code"):
                 rec["rc"] = result.exit_code
+                rec["auto_fix_attempted"] = bool(result.fix_attempted)
                 rec["auto_fixed"] = result.auto_fixed
+                rec["fix_attempted"] = result.fix_attempted
                 rec["fix"] = result.fix_applied
+                if result.fix_attempted and not result.auto_fixed:
+                    rec["remediation_status"] = "failed_or_blocked"
+                    rec["remediation_error"] = str(result.stderr)[-240:]
                 if result.auto_fixed:
                     node.fixes_applied += 1
                     node.eureka(f"LIVE auto-fix on {ec['id']}", {"fix": result.fix_applied,

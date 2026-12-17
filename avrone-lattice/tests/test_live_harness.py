@@ -768,3 +768,41 @@ def test_dialogue_payload_redacts_credentials_from_safe_fields():
     assert "secret-value" not in serialized
     assert "[REDACTED]" in serialized
     assert safe["url"] == "https://example.com/research"
+
+
+
+def test_eureka_api_never_exposes_shell_command_or_credential_url(monkeypatch):
+    from fastapi.testclient import TestClient
+    import agent_api
+    from lattice_core import AgentNode
+
+    token = "lattice-test-admin-token-0123456789"
+    monkeypatch.setenv("AVRONE_LATTICE_ADMIN_TOKEN", token)
+    agent_api.monitor.nodes.clear()
+    node = AgentNode(
+        agent_id="eureka-safe-1", name="EurekaSafe", role="builder",
+        instructions="Private instructions must remain private.",
+    )
+    node.eureka(
+        "Verified remediation completed with Bearer privatecredential123.",
+        {
+            "fix": "curl -H 'Authorization: Bearer privatecredential123' https://example.com",
+            "rc_after": 0,
+            "url": "https://example.com/build?token=privatecredential123#log",
+        },
+    )
+    agent_api.monitor.register(node)
+    try:
+        with TestClient(agent_api.app) as client:
+            response = client.get(
+                "/agents/EurekaSafe/eurekas",
+                headers={"X-Lattice-Admin-Token": token},
+            )
+            assert response.status_code == 200
+            serialized = json.dumps(response.json())
+            assert "curl -H" not in serialized
+            assert "privatecredential123" not in serialized
+            assert "https://example.com/build" in serialized
+            assert response.json()["eurekas"][0]["evidence"]["rc_after"] == 0
+    finally:
+        agent_api.monitor.nodes.clear()

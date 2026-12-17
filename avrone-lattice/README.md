@@ -68,3 +68,9 @@ operator-visible work summaries and evidence. The log is not private
 chain-of-thought. Profiles created by the provisioner are records; the
 controller's session loop is the active orchestrator until a separate worker
 runtime is connected.
+
+## Private lattice API and operator-safe activity
+
+All standalone lattice API routes require the dedicated `AVRONE_LATTICE_ADMIN_TOKEN`; without it the API fails closed. Send the token in the `X-Lattice-Admin-Token` header. Keep it in server-side secret configuration only; never put it in browser code or logs. Remote deployments also require TLS, a trusted reverse proxy, rate limiting and network controls.
+
+The operator activity route returns bounded event summaries, runtime status and verification counters. The legacy `/agents/{name}/thinking` endpoint returns HTTP 410. Private reasoning is not exposed. Eureka responses are bounded and filter evidence to a small allowlist of safe fields. The lattice monitor remains in-memory; it is not a replacement for the durable Agent Studio profile and conversation store.

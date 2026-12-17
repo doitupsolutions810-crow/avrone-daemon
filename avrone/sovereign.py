@@ -412,6 +412,39 @@ class DockerRunner(Runner):
         except Exception:  # noqa: BLE001 - cleanup is best effort
             pass
 
+    async def run_build(self, cmd: str, cwd: Path, timeout: int | None = None) -> CommandResult:
+        """Run evolve/build code in a disposable container with only its worktree mounted."""
+        requested = Path(cwd).absolute()
+        try:
+            data_evolve = (Path(self.s.data_dir) / "evolve").resolve(strict=True)
+            real = requested.resolve(strict=True)
+            valid_name = real.name.startswith("wt-") or real.name.startswith(".tmp-wt-")
+            if (requested != real or real.parent != data_evolve or not valid_name
+                    or not real.is_dir() or real.is_symlink() or data_evolve.is_symlink()):
+                return CommandResult(cmd, -1, "", "refused: build path is not a confined evolve worktree")
+            mount = agentfs.bind_args(real, str(real))
+            image = agentcontainer.check_image(self.s.docker_image)
+        except (OSError, RuntimeError, ValueError, agentfs.AgentFSError) as exc:
+            return CommandResult(cmd, -1, "", f"refused: invalid build worktree ({type(exc).__name__})")
+        t = _norm_timeout(timeout, self.s.command_timeout)
+        name = f"avrone-build-{uuid.uuid4().hex[:12]}"
+        argv = [
+            "docker", "run", "--rm", "--name", name,
+            *agentcontainer.hardening_args(self.s.allow_network),
+            "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m",
+            *mount, "-w", str(real), "-e", "HOME=/tmp",
+            "-e", f"AVRONE_AGENT_DIR={real}", image,
+            *agentcontainer.launcher(cmd, t),
+        ]
+        try:
+            res = await self._exec(argv, f"isolated build: {cmd[:300]}", t)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._remove(name))
+            raise
+        if getattr(res, "timed_out", False):
+            await self._remove(name)
+        return res
+
     async def run(self, cmd: str, timeout: int | None = None, cwd: Path | None = None) -> CommandResult:
         agent_cwd = self._agent_cwd(cwd)
         t = _norm_timeout(timeout, self.s.command_timeout)

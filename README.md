@@ -2060,6 +2060,17 @@ resources. Review `AVRONE_AGENT_MEM_MB`, `AVRONE_AGENT_CPUS` and
 `AVRONE_ALLOW_NETWORK` for your host. This is container isolation, not a separate kernel or
 systemd instance per agent; granular per-agent egress allowlists remain future work.
 
+Agent-facing command tools (`shell`, `python`, `git`, package installation, and nested
+`docker_run`) are blocked on LocalRunner by default because it executes with the daemon's host OS
+identity. Use Docker-backed per-agent homes (or per-command isolation) for agent commands.
+`AVRONE_AGENT_HOST_EXECUTION=allow` is an explicitly unsafe development-only override; the
+doctor reports it separately. Nested `docker_run` mounts only the calling agent's directory and
+uses the same privilege, PID, CPU, memory and network controls.
+
+Self-evolution tests run in a disposable restricted Docker build container that mounts only the
+temporary proposal worktree, has a read-only container root, bounded resources and node-policy
+network access. A build-container failure never falls back to host execution.
+
 Keep `AVRONE_HOST=127.0.0.1` unless you put auth in front of it, set
 `AVRONE_ALLOW_NETWORK=false` or `AVRONE_AGENTS_CAN_SHELL=false` to tighten things, and leave
 `AVRONE_ADMIN_TOKEN` empty to turn the admin terminal off.

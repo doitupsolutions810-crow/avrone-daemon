@@ -542,3 +542,35 @@ def test_research_invalid_limits_and_github_scope_are_handled_as_data():
     assert "error" in rt.github_search("query", per_page={"bad": "value"})[0]
     assert "error" in rt.github_search("query", scope_user="user name")[0]
     assert "error" in rt.scrape_url("https://example.com", max_chars=object())
+
+
+
+def test_github_search_rejects_unhashable_kind_and_allowlist_is_normalized():
+    rt = ResearchTools(allowed_repos=["octocat/demo", "../private", "bad", ["nested", "value"], "octocat/.."])
+    assert rt.allowed_repos == {"octocat/demo"}
+    result = rt.github_search("query", kind=["code"])
+    assert "error" in result[0]
+
+
+def test_github_read_file_rejects_dot_segments_in_ref_before_fetch(monkeypatch):
+    rt = ResearchTools(allowed_repos=["octocat/demo"])
+    calls = []
+    monkeypatch.setattr(rt, "_get", lambda url: calls.append(url) or "should not fetch")
+    for ref in (".", "..", "../main", "feature/../main", "feature//main", ""):
+        result = rt.github_read_file("octocat", "demo", "README.md", ref)
+        assert result.startswith("BLOCKED:")
+    assert calls == []
+
+
+def test_study_repo_rejects_untrusted_default_branch_before_tree_fetch(monkeypatch):
+    rt = ResearchTools(allowed_repos=["octocat/demo"])
+    calls = []
+
+    def get(url):
+        calls.append(url)
+        return json.dumps({"default_branch": "../private"})
+
+    monkeypatch.setattr(rt, "_get", get)
+    result = rt.study_repo("octocat", "demo")
+    assert "invalid default branch" in result["error"]
+    assert len(calls) == 1

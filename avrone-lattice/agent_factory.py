@@ -45,11 +45,23 @@ class AgentFactory:
                **provision_kwargs) -> AgentNode:
         preset = ROLE_PRESETS.get(role, ROLE_PRESETS["researcher"])
         instructions = preset["instructions_base"]
-        if custom_instructions:
-            instructions += "\n\nCUSTOM INSTRUCTIONS FROM USER:\n" + custom_instructions
+        # Older seed manifests called the user prompt "instructions". Consume that
+        # alias here so it can never collide with the role prompt passed to provision().
+        legacy_instructions = provision_kwargs.pop("instructions", "")
+        extra_instructions = [
+            value.strip() for value in (custom_instructions, legacy_instructions)
+            if isinstance(value, str) and value.strip()
+        ]
+        for extra in extra_instructions:
+            instructions += "\n\nCUSTOM INSTRUCTIONS FROM USER:\n" + extra
+
+        # Explicit overrides are extracted before the provision call; passing either
+        # key through **provision_kwargs would duplicate the keyword above.
+        skills = provision_kwargs.pop("skills", preset["skills"])
+        tools = provision_kwargs.pop("tools", preset["tools"])
         node = self.provisioner.provision(
             name=name, role=role, instructions=instructions,
-            parent_id=parent_id, skills=preset["skills"], tools=preset["tools"],
+            parent_id=parent_id, skills=skills, tools=tools,
             **provision_kwargs)
         self.created.append({"name": name, "role": role, "id": node.agent_id,
                              "t": time.time(), "parent": parent_id})

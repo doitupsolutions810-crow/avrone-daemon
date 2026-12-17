@@ -492,3 +492,22 @@ def test_establish_health_check_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(sovereign.LocalRunner, "run", failing)
     with pytest.raises(RuntimeError, match="health check failed"):
         run(sovereign.establish(rsettings(tmp_path)))
+
+
+
+def test_capabilities_endpoint_reports_mitigations_without_secrets(client):
+    response = client.get("/api/capabilities")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["schema_version"] == 1
+    assert payload["mitigation_method"] == ["detect", "classify", "route", "verify", "checkpoint"]
+    caps = payload["capabilities"]
+    assert caps["systemd_per_agent"]["status"] == "unsupported"
+    assert caps["per_agent_network_egress"]["status"] == "unsupported"
+    assert caps["github_research"]["status"] == "adapter_required"
+    assert caps["agent_shell"]["mitigation"]
+    assert caps["agent_shell"]["success_criteria"]
+    # The capability view is intentionally credential-free.
+    serialized = json.dumps(payload)
+    assert "AVRONE_ADMIN_TOKEN" not in serialized
+    assert "OPENAI_API_KEY" not in serialized

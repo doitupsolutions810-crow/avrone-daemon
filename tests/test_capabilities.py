@@ -1,0 +1,81 @@
+"""Capability mitigation registry contract tests."""
+from types import SimpleNamespace
+
+from avrone.capabilities import capability_snapshot
+
+
+def _core(runner="docker", *, shell=True, network=False, mode="live", tools=()):
+    settings = SimpleNamespace(
+        runner="auto", agents_can_shell=shell, allow_network=network,
+        llm_mode=mode, provider="ollama", llm_model="qwen2.5:3b",
+    )
+    return SimpleNamespace(
+        settings=settings,
+        runner=SimpleNamespace(kind=runner),
+        tools=SimpleNamespace(list=lambda: list(tools)),
+        fleet=SimpleNamespace(enabled=False),
+    )
+
+
+def test_docker_shell_is_degraded_until_per_agent_runtime_is_enabled():
+    report = capability_snapshot(_core("docker"), env={})
+    shell = report["capabilities"]["agent_shell"]
+    assert shell["status"] == "degraded"
+    assert shell["enabled"] is True
+    assert "process isolation is not per-agent" in shell["summary"]
+
+
+def test_persistent_agent_home_enables_per_agent_runtime():
+    report = capability_snapshot(_core("docker"), env={"AVRONE_AGENT_CONTAINER": "persistent"})
+    assert report["capabilities"]["per_agent_container"]["status"] == "ready"
+    assert report["capabilities"]["agent_shell"]["status"] == "ready"
+
+
+def test_isolated_command_mode_enables_confined_shell():
+    report = capability_snapshot(_core("docker"), env={"AVRONE_AGENT_DOCKER_ISOLATE": "1"})
+    assert report["capabilities"]["agent_shell"]["status"] == "ready"
+
+
+def test_local_runner_is_reported_as_unsafe_host_execution():
+    report = capability_snapshot(_core("local"), env={})
+    assert report["capabilities"]["node_sandbox"]["status"] == "unsafe_host"
+    assert report["capabilities"]["agent_shell"]["status"] == "unsafe_host"
+
+
+def test_disabled_shell_and_network_are_not_reported_as_available():
+    report = capability_snapshot(_core("docker", shell=False, network=False), env={})
+    assert report["capabilities"]["agent_shell"]["status"] == "disabled"
+    assert report["capabilities"]["network_access"]["status"] == "disabled"
+    assert report["capabilities"]["web_search"]["status"] == "blocked"
+
+
+def test_systemd_and_per_agent_egress_are_explicitly_unsupported():
+    report = capability_snapshot(_core("docker"), env={})
+    assert report["capabilities"]["systemd_per_agent"]["status"] == "unsupported"
+    assert report["capabilities"]["per_agent_network_egress"]["status"] == "unsupported"
+
+
+def test_mcp_and_agent_dialogue_are_detected_from_registered_tools():
+    tools = [
+        {"name": "mcp__research__search", "source": "mcp:research"},
+        {"name": "agent_message", "source": "builtin"},
+        {"name": "agent_peers", "source": "builtin"},
+    ]
+    report = capability_snapshot(_core("docker", tools=tools), env={})
+    assert report["capabilities"]["mcp"]["status"] == "registered_unverified"
+    assert report["capabilities"]["mcp"]["evidence"]["registered_tools"] == 1
+    assert report["capabilities"]["agent_dialogue"]["status"] == "available"
+
+
+def test_mock_provider_is_not_misreported_as_a_live_connection():
+    report = capability_snapshot(_core("docker", mode="mock"), env={})
+    assert report["capabilities"]["model_provider"]["status"] == "mock"
+    assert "no live model connection" in report["capabilities"]["model_provider"]["summary"]
+
+
+def test_snapshot_has_explicit_mitigation_and_success_criteria():
+    report = capability_snapshot(_core("docker"), env={})
+    assert report["mitigation_method"] == ["detect", "classify", "route", "verify", "checkpoint"]
+    for capability in report["capabilities"].values():
+        assert capability["mitigation"]
+        assert capability["success_criteria"]

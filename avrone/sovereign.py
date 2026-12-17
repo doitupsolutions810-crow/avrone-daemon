@@ -355,7 +355,7 @@ class DockerRunner(Runner):
         if self.agent_pool is None:
             async def _run(argv: list[str], timeout: int) -> CommandResult:
                 return await self._exec(argv, " ".join(argv), timeout)
-            self.agent_pool = agentcontainer.AgentContainerPool(_run, self.s.docker_image, self.s.allow_network)
+            self.agent_pool = agentcontainer.AgentContainerPool(_run, self.s.docker_image, getattr(self.s, "agent_allow_network", False))
         return self.agent_pool
 
     async def start(self) -> None:
@@ -398,7 +398,7 @@ class DockerRunner(Runner):
             argv += [*agentfs.agent_volume_args(agent_cwd), "-w", mnt, "-e", f"AVRONE_AGENT_DIR={mnt}"]
             # same hardening as the persistent agent home (cap_drop ALL, no-new-privileges,
             # mem/cpu/pids limits, --network none unless AVRONE_ALLOW_NETWORK)
-            argv += agentcontainer.hardening_args(self.s.allow_network)
+            argv += agentcontainer.hardening_args(getattr(self.s, "agent_allow_network", False))
             return argv + [agentcontainer.check_image(self.s.docker_image), *tail]
         inner = agentfs.container_agent_path(self.workspace, agent_cwd)
         argv = ["docker", "exec", "-w", inner]
@@ -430,7 +430,7 @@ class DockerRunner(Runner):
         name = f"avrone-build-{uuid.uuid4().hex[:12]}"
         argv = [
             "docker", "run", "--rm", "--name", name,
-            *agentcontainer.hardening_args(self.s.allow_network),
+            *agentcontainer.hardening_args(getattr(self.s, "agent_allow_network", False)),
             "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m",
             *mount, "-w", str(real), "-e", "HOME=/tmp",
             "-e", f"AVRONE_AGENT_DIR={real}", image,

@@ -576,3 +576,65 @@ def test_study_repo_rejects_untrusted_default_branch_before_tree_fetch(monkeypat
     result = rt.study_repo("octocat", "demo")
     assert "invalid default branch" in result["error"]
     assert len(calls) == 1
+
+
+
+def test_lattice_agent_api_fails_closed_without_admin_token(monkeypatch):
+    from fastapi.testclient import TestClient
+    import agent_api
+
+    monkeypatch.delenv("AVRONE_LATTICE_ADMIN_TOKEN", raising=False)
+    with TestClient(agent_api.app) as client:
+        assert client.get("/health").status_code == 503
+        assert client.get("/roles").status_code == 503
+
+
+def test_lattice_agent_api_requires_valid_admin_token(monkeypatch):
+    from fastapi.testclient import TestClient
+    import agent_api
+
+    token = "lattice-test-admin-token-0123456789"
+    monkeypatch.setenv("AVRONE_LATTICE_ADMIN_TOKEN", token)
+    with TestClient(agent_api.app) as client:
+        assert client.get("/health").status_code == 401
+        assert client.get("/roles", headers={"X-Lattice-Admin-Token": "wrong"}).status_code == 401
+        headers = {"X-Lattice-Admin-Token": token}
+        assert client.get("/health", headers=headers).status_code == 200
+        assert client.get("/roles", headers=headers).status_code == 200
+        create = client.post(
+            "/agents",
+            headers=headers,
+            json={"name": "ProtectedAgent", "role": "reviewer", "custom_instructions": ""},
+        )
+        assert create.status_code == 201
+
+
+def test_lattice_activity_endpoint_never_returns_private_reasoning(monkeypatch):
+    from fastapi.testclient import TestClient
+    import agent_api
+    from lattice_core import AgentNode
+
+    token = "lattice-test-admin-token-0123456789"
+    monkeypatch.setenv("AVRONE_LATTICE_ADMIN_TOKEN", token)
+    agent_api.monitor.nodes.clear()
+    node = AgentNode(
+        agent_id="safe-log-1", name="SafeLog", role="reviewer",
+        instructions="Keep all internal reasoning private.",
+    )
+    node.think("SECRET_PRIVATE_REASONING_MARKER: raw internal thoughts")
+    node.think("shell action was blocked by runtime policy")
+    agent_api.monitor.register(node)
+    headers = {"X-Lattice-Admin-Token": token}
+    try:
+        with TestClient(agent_api.app) as client:
+            response = client.get("/agents/SafeLog/activity", headers=headers)
+            assert response.status_code == 200
+            payload = response.json()
+            serialized = json.dumps(payload)
+            assert "SECRET_PRIVATE_REASONING_MARKER" not in serialized
+            assert "raw internal thoughts" not in serialized
+            assert payload["reasoning_visibility"] == "private"
+            assert payload["activity"][-1]["kind"] == "policy_block"
+            assert client.get("/agents/SafeLog/thinking", headers=headers).status_code == 410
+    finally:
+        agent_api.monitor.nodes.clear()

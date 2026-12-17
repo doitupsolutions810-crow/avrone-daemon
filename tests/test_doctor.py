@@ -135,8 +135,8 @@ def test_bad_runner_fails(tmp_path):
     rep = d.run_doctor(_settings(tmp_path, runner="podman"), env=_safe_env(), which=_docker, sockets=())
     assert not rep["ok"]
     assert _by_name(rep)["runner"][0]["status"] == "fail"
-    # unknown runner falls back to local: treated as unsandboxed
-    assert rep["toggles"]["host_shell"] == "on"
+    # Unsupported runner values fail closed; they never imply host-shell execution.
+    assert rep["toggles"]["host_shell"] == "off"
 
 
 def test_docker_runner_without_cli_fails(tmp_path):
@@ -162,10 +162,19 @@ def test_docker_socket_not_accessible(tmp_path, monkeypatch):
 
 
 def test_auto_and_local_runner_info(tmp_path):
-    assert "pick docker" in d.check_docker("auto", _docker, {}, sockets=())[0].detail
-    assert "pick local" in d.check_docker("auto", _nodocker, {}, sockets=())[0].detail
+    with_docker = d.check_docker("auto", _docker, {}, sockets=())[0]
+    assert with_docker.status == "warn" and "selects Docker only" in with_docker.detail
+    without_docker = d.check_docker("auto", _nodocker, {}, sockets=())[0]
+    assert without_docker.status == "fail"
+    assert "host-runner fallback is disabled" in without_docker.detail
     assert d.check_docker("local", _docker, {})[0].status == "info"
 
+
+def test_auto_runner_without_docker_is_not_a_local_shell(tmp_path):
+    rep = d.run_doctor(_settings(tmp_path, runner="auto"), env=_safe_env(), which=_nodocker, sockets=())
+    assert not rep["ok"]
+    assert _by_name(rep)["docker"][0]["status"] == "fail"
+    assert rep["toggles"]["host_shell"] == "off"
 
 # ------------------------------------------------------------------ insecure combos
 
@@ -331,6 +340,7 @@ def test_real_settings_load(monkeypatch, tmp_path):
 
 
 def test_cli_doctor(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("AVRONE_RUNNER", "local")  # explicit host mode for this CLI-only redaction test
     monkeypatch.setenv("AVRONE_DATA_DIR", str(tmp_path / "d"))
     monkeypatch.setenv("AVRONE_WORKSPACE", str(tmp_path / "w"))
     monkeypatch.setenv("AVRONE_ADMIN_TOKEN", SECRET)
@@ -344,6 +354,7 @@ def test_cli_doctor(monkeypatch, tmp_path, capsys):
 
 
 def test_cli_doctor_fail_and_strict_exit_codes(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("AVRONE_RUNNER", "local")  # explicit host mode for this CLI-only policy test
     monkeypatch.setenv("AVRONE_DATA_DIR", str(tmp_path / "d"))
     monkeypatch.setenv("AVRONE_WORKSPACE", str(tmp_path / "w"))
     monkeypatch.setenv("AVRONE_ADMIN_TOKEN", "changeme")

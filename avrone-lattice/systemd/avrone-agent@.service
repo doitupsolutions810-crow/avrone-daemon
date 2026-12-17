@@ -1,24 +1,10 @@
+# This unit is intentionally inert. It is not installed or enabled by
+# AgentNodeProvisioner. Per-agent systemd requires a separate, reviewed VM
+# runtime adapter with its own user, filesystem, cgroup and network policy.
 [Unit]
-Description=Avrone Agent Node %i
-After=network-online.target
-Wants=network-online.target
+Description=AVRONE per-agent systemd adapter placeholder
+ConditionPathExists=/run/avrone/agent-systemd-adapter.ready
 
 [Service]
-Type=simple
-User=avrone
-WorkingDirectory=/tmp/avrone-lattice/%i
-EnvironmentFile=/tmp/avrone-lattice/%i/.env
-ExecStartPre=/bin/mkdir -p /sys/fs/cgroup/avrone/%i
-ExecStart=/usr/bin/python3 /tmp/avrone-lattice/%i/run_agent.py --id %i
-Restart=on-failure
-RestartSec=3
-CPUQuota=50%%
-MemoryMax=512M
-TasksMax=64
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-NoNewPrivileges=true
-
-[Install]
-WantedBy=multi-user.target
+Type=oneshot
+ExecStart=/usr/bin/false

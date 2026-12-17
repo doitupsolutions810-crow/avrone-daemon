@@ -16,7 +16,7 @@ import ssl
 import time
 import hashlib
 from typing import Any, Dict, List, Optional, Set
-from urllib.parse import quote_plus, urljoin, urlparse
+from urllib.parse import quote, quote_plus, urljoin, urlparse
 
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -211,13 +211,37 @@ class ResearchTools:
                     continue
                 if 300 <= status < 400:
                     raise ValueError(f"unsupported redirect status {status}")
+                if status >= 400:
+                    raise ValueError(f"remote returned HTTP {status}")
                 return body.decode("utf-8", errors="replace")
             raise ValueError("too many redirects")
         except (ValueError, OSError, socket.timeout, http.client.HTTPException) as exc:
             self._record_url_block(current, str(exc))
             raise
 
+    @staticmethod
+    def _valid_repo_name(owner: Any, repo: Any) -> bool:
+        pattern = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+        return (
+            isinstance(owner, str) and isinstance(repo, str)
+            and owner not in {".", ".."} and repo not in {".", ".."}
+            and bool(pattern.fullmatch(owner)) and bool(pattern.fullmatch(repo))
+        )
+
+    @staticmethod
+    def _safe_repo_path(path: Any) -> str:
+        if not isinstance(path, str) or not path or len(path) > 1024:
+            raise ValueError("repository file path must be a non-empty string of at most 1024 characters")
+        if path.startswith("/") or "\\" in path or "\x00" in path or any(ord(ch) < 0x20 for ch in path):
+            raise ValueError("repository file path contains an unsafe character")
+        parts = path.split("/")
+        if any(part in {"", ".", ".."} for part in parts):
+            raise ValueError("repository file path contains an unsafe segment")
+        return "/".join(quote(part, safe="") for part in parts)
+
     def _repo_allowed(self, owner: str, repo: str) -> bool:
+        if not self._valid_repo_name(owner, repo):
+            return False
         key = f"{owner}/{repo}"
         if self.allowed_repos:
             return key in self.allowed_repos
@@ -229,9 +253,12 @@ class ResearchTools:
         return {"blocked": True, "owner": owner, "repo": repo, "reason": reason}
 
     def web_search(self, query: str, limit: int = 5) -> List[Dict[str, str]]:
-        if not isinstance(query, str) or not query.strip():
-            return [{"error": "query must be a non-empty string"}]
-        limit = max(1, min(int(limit), 10))
+        if not isinstance(query, str) or not query.strip() or len(query) > 2048:
+            return [{"error": "query must be a non-empty string of at most 2048 characters"}]
+        try:
+            limit = max(1, min(int(limit), 10))
+        except (TypeError, ValueError, OverflowError):
+            return [{"error": "result limit must be an integer"}]
         key = hashlib.md5(f"ws:{query}".encode()).hexdigest()
         if key in self.cache: return self.cache[key]
         url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
@@ -249,7 +276,10 @@ class ResearchTools:
     def scrape_url(self, url: str, max_chars: int = 8000) -> Dict[str, Any]:
         if not isinstance(url, str) or not url:
             return {"url": "", "error": "URL must be a non-empty string"}
-        max_chars = max(256, min(int(max_chars), 20000))
+        try:
+            max_chars = max(256, min(int(max_chars), 20000))
+        except (TypeError, ValueError, OverflowError):
+            return {"url": url[:256], "error": "max_chars must be an integer"}
         key = hashlib.md5(f"sc:{url}".encode()).hexdigest()
         if key in self.cache: return self.cache[key]
         try:
@@ -270,11 +300,19 @@ class ResearchTools:
 
     def github_search(self, query: str, kind: str = "code", per_page: int = 5,
                       scope_user: str = "") -> List[Dict]:
-        if not isinstance(query, str) or not query.strip():
-            return [{"error": "query must be a non-empty string"}]
+        if not isinstance(query, str) or not query.strip() or len(query) > 2048:
+            return [{"error": "query must be a non-empty string of at most 2048 characters"}]
         if kind not in {"code", "repositories", "issues", "commits"}:
             return [{"error": "unsupported GitHub search kind"}]
-        per_page = max(1, min(int(per_page), 10))
+        if scope_user and (
+            not isinstance(scope_user, str)
+            or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", scope_user)
+        ):
+            return [{"error": "scope_user is not a valid GitHub login"}]
+        try:
+            per_page = max(1, min(int(per_page), 10))
+        except (TypeError, ValueError, OverflowError):
+            return [{"error": "per_page must be an integer"}]
         key = hashlib.md5(f"gh:{kind}:{query}:{scope_user}".encode()).hexdigest()
         if key in self.cache: return self.cache[key]
         q = query if not scope_user else f"{query} user:{scope_user}"
@@ -290,9 +328,17 @@ class ResearchTools:
 
     def github_read_file(self, owner: str, repo: str, path: str, ref: str = "HEAD") -> str:
         if not self._repo_allowed(owner, repo):
-            b = self._block(owner, repo, "not in allowlist")
+            b = self._block(str(owner)[:100], str(repo)[:100], "invalid repository identifier or not in allowlist")
             return f"BLOCKED: {json.dumps(b)}"
-        url = f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{path}"
+        try:
+            safe_path = self._safe_repo_path(path)
+            if not isinstance(ref, str) or not ref or len(ref) > 255 or any(ord(ch) < 0x20 for ch in ref):
+                raise ValueError("repository ref is invalid")
+            safe_ref = quote(ref, safe="")
+        except ValueError as exc:
+            self._block(owner, repo, str(exc))
+            return f"BLOCKED: {str(exc)}"
+        url = f"https://raw.githubusercontent.com/{owner}/{repo}/{safe_ref}/{safe_path}"
         try:
             return self._get(url)
         except Exception as exc:
@@ -317,7 +363,11 @@ class ResearchTools:
 
     def study_repo(self, owner: str, repo: str, max_files: int = 10) -> Dict[str, Any]:
         if not self._repo_allowed(owner, repo):
-            return self._block(owner, repo, "not in allowlist")
+            return self._block(str(owner)[:100], str(repo)[:100], "invalid repository identifier or not in allowlist")
+        try:
+            max_files = max(1, min(int(max_files), 50))
+        except (TypeError, ValueError, OverflowError):
+            return {"repo": f"{owner}/{repo}", "error": "max_files must be an integer"}
         meta_url = f"https://api.github.com/repos/{owner}/{repo}"
         try:
             meta = json.loads(self._get(meta_url))

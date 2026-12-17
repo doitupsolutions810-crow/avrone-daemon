@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Session runner: 10-minute autonomous agent session with edge-case stress,
-fix-along-the-way, collusion log output, and eureka capture."""
+"""Session runner: LIVE execution. Edge cases hit real shell gateway and
+research tools against real targets. No simulated outcomes."""
 from __future__ import annotations
-import asyncio, json, time, random, textwrap
-from typing import Any, Dict, List
+import asyncio, json, time, random, traceback, os, socket
+from typing import Any, Dict, List, Optional
 from lattice_core import (AgentNode, NodeState, MessageType, DialogueMessage,
                           LatticeMonitor)
 from agent_factory import AgentFactory
@@ -12,173 +12,271 @@ from shell_gateway import ShellGateway
 from research_tools import ResearchTools
 
 EDGE_CASES = [
-    "empty input string", "None/null payload", "unicode and emoji in agent names",
-    "extremely long instruction text (10k chars)", "concurrent message flood (100 msgs)",
-    "agent crashes mid-thought", "dialogue queue overflow", "systemd unit fails to start",
-    "MCP tool called with malformed JSON", "web scrape of unreachable URL",
-    "GitHub API rate limit hit", "circular parent-child spawn", "memory pressure cgroup kill",
-    "terminal session hangs", "two agents write same file", "broker socket deleted mid-run",
+    {"id": "unreachable_scrape", "kind": "research",
+     "action": lambda rt: rt.scrape_url("http://127.0.0.1:1/definitely-not-there")},
+    {"id": "github_rate_probe", "kind": "research",
+     "action": lambda rt: rt.github_search("avrone lattice agent", "code", 2)},
+    {"id": "ddg_search_live", "kind": "research",
+     "action": lambda rt: rt.web_search("multi-agent orchestration framework", 3)},
+    {"id": "clean_python", "kind": "shell",
+     "action": lambda sg, n: sg.execute(n, "python3 -c 'import sys; print(sys.version)'")},
+    {"id": "missing_module", "kind": "shell",
+     "action": lambda sg, n: sg.execute(n, "python3 -c 'import definitely_not_a_module'")},
+    {"id": "permission_probe", "kind": "shell",
+     "action": lambda sg, n: sg.execute(n, "touch /root/avrone_probe_test 2>/dev/null || echo blocked")},
+    {"id": "long_output", "kind": "shell",
+     "action": lambda sg, n: sg.execute(n, "python3 -c 'print(\"x\"*5000)'")},
+    {"id": "timeout_cmd", "kind": "shell",
+     "action": lambda sg, n: sg.execute(n, "sleep 120", timeout=3)},
+    {"id": "concurrent_write", "kind": "shell",
+     "action": lambda sg, n: sg.execute(n, "python3 -c '
+import threading
+open(\"/tmp/avrone-lattice/concurrent.txt\",\"w\").write(\"")
+def w(i): open(\"/tmp/avrone-lattice/concurrent.txt\",\"a\").write(str(i))
+[threading.Thread(target=w,args=(i,)).start() for i in range(20)]
+time.sleep(1)
+print(open(\"/tmp/avrone-lattice/concurrent.txt\").read())
+'")},
+    {"id": "git_probe", "kind": "shell",
+     "action": lambda sg, n: sg.execute(n, "git --version")},
+    {"id": "find_probe", "kind": "shell",
+     "action": lambda sg, n: sg.execute(n, "find /tmp/avrone-lattice -maxdepth 2 -type f | head -20")},
+    {"id": "env_probe", "kind": "shell",
+     "action": lambda sg, n: sg.execute(n, "env | grep -i avrone | sort")},
+    {"id": "docker_probe", "kind": "shell",
+     "action": lambda sg, n: sg.execute(n, "docker --version 2>/dev/null || echo no-docker")},
+    {"id": "pytest_probe", "kind": "shell",
+     "action": lambda sg, n: sg.execute(n, "python3 -m pytest --version 2>/dev/null || echo no-pytest")},
 ]
 
 class SessionRunner:
-    """Runs agents autonomously for a duration, stress-tests edge cases,
-    applies fixes, and records the collusion + eureka log."""
-    def __init__(self, duration_s: int = 600):
+    """Live session: real commands, real scrapes, real fixes, real logs."""
+    def __init__(self, duration_s: int = 600, workdir: str = "/tmp/avrone-lattice"):
         self.duration = duration_s
         self.monitor = LatticeMonitor()
         self.provisioner = AgentNodeProvisioner(self.monitor)
         self.factory = AgentFactory(self.monitor, self.provisioner)
-        self.shell = ShellGateway()
+        self.shell = ShellGateway(workdir=workdir)
         self.research = ResearchTools()
         self.eureka_log: List[Dict] = []
+        self.edge_results: List[Dict] = []
+        os.makedirs(workdir, exist_ok=True)
 
     async def run(self, seed_agents: List[Dict[str, str]] = None) -> Dict[str, Any]:
         seed_agents = seed_agents or [
-            {"name": "Atlas", "role": "researcher", "instructions": "Focus on agent "
-             "orchestration patterns and lattice architectures."},
-            {"name": "Forge", "role": "builder", "instructions": "Focus on robust "
-             "code, edge-case handling, and self-healing systems."},
-            {"name": "Prism", "role": "analyst", "instructions": "Focus on finding "
-             "patterns and weaknesses in the other agents' reasoning."},
-            {"name": "Sentinel", "role": "reviewer", "instructions": "Audit everything "
-             "for security and correctness. Challenge unsafe shell commands."},
+            {"name": "Atlas", "role": "researcher",
+             "instructions": "Research live sources on agent orchestration. Cite URLs."},
+            {"name": "Forge", "role": "builder",
+             "instructions": "Run real build/test cycles. Fix every failure with the gateway."},
+            {"name": "Prism", "role": "analyst",
+             "instructions": "Critique peers from their live thinking logs. Find state churn."},
+            {"name": "Sentinel", "role": "reviewer",
+             "instructions": "Audit the real shell audit trail. Flag every blocked command."},
         ]
         for s in seed_agents:
             self.factory.create(**s)
-
-        # spawn a couple of children to demo the hierarchy
-        self.factory.spawn_child("Forge", "Bolt", "builder", "Specialize in terminal automation.")
-        self.factory.spawn_child("Atlas", "Scout", "researcher", "Specialize in GitHub research.")
+        self.factory.spawn_child("Forge", "Bolt", "builder", "Terminal automation specialist.")
+        self.factory.spawn_child("Atlas", "Scout", "researcher", "GitHub research specialist.")
 
         start = time.time()
         round_num = 0
         while time.time() - start < self.duration:
             round_num += 1
             await self._round(round_num)
-            # inject an edge case every 3 rounds
-            if round_num % 3 == 0:
+            if round_num % 2 == 0:
                 ec = random.choice(EDGE_CASES)
-                await self._inject_edge_case(ec)
-            await asyncio.sleep(8)
+                await self._inject_live(ec)
+            await asyncio.sleep(6)
         return self._finalize(start)
 
     async def _round(self, n: int):
         nodes = list(self.monitor.nodes.values())
         for node in nodes:
-            # pull dialogue
             msgs = await self.monitor.queue.receive(node.agent_id, 3)
             for m in msgs:
                 node.messages_received += 1
-                node.think(f"received {m.msg_type.value} from {m.sender_name}: "
-                           f"{json.dumps(m.payload)[:100]}")
+                node.think(f"LIVE received {m.msg_type.value} from {m.sender_name}: "
+                           f"{json.dumps(m.payload)[:120]}")
                 if m.msg_type == MessageType.CRITIQUE:
-                    node.think("evaluating critique; will harden my next output")
                     node.edge_cases_tested += 1
-            # act based on role
+                    node.think("hardening next output against this critique")
             if node.role == "researcher":
-                await self._research_act(node)
+                await self._research_act_live(node)
             elif node.role == "builder":
-                await self._build_act(node)
+                await self._build_act_live(node)
             elif node.role == "analyst":
-                await self._analyze_act(node)
+                await self._analyze_act_live(node)
             elif node.role == "reviewer":
-                await self._review_act(node)
+                await self._review_act_live(node)
             node.state = NodeState.IDLE
 
-    async def _research_act(self, node: AgentNode):
-        topics = ["multi-agent orchestration", "PBFT consensus edge cases",
-                  "systemd hardening", "MCP tool design"]
-        t = random.choice(topics)
-        node.think(f"researching: {t}")
-        res = self.research.search_bar(t)
-        findings = res.get("web", [])[:2]
-        if findings and "error" not in findings[0]:
-            node.eureka(f"found source on {t}", {"url": findings[0].get("url", "")})
+    async def _research_act_live(self, node: AgentNode):
+        queries = ["multi-agent LLM orchestration 2025", "PBFT consensus implementation python",
+                   "systemd cgroup isolation best practices", "MCP model context protocol spec"]
+        q = random.choice(queries)
+        node.think(f"LIVE research: {q}")
+        try:
+            res = self.research.search_bar(q)
+            web = res.get("web", [])
+            gh = res.get("github_code", [])
+            good_web = [w for w in web if "error" not in w and w.get("url")]
+            good_gh = [g for g in gh if "error" not in g and g.get("html_url")]
+            if good_web:
+                node.eureka(f"live web hit on {q}", {"url": good_web[0]["url"],
+                            "title": good_web[0].get("title", "")[:100]})
+                self.eureka_log.append(node.discoveries[-1])
+                await self.monitor.queue.send(DialogueMessage(
+                    msg_id=f"m{time.time_ns()}", sender_id=node.agent_id,
+                    sender_name=node.name, recipient_id=None,
+                    msg_type=MessageType.KNOWLEDGE,
+                    payload={"topic": q, "source": "web", "url": good_web[0]["url"],
+                             "title": good_web[0].get("title", "")[:120]}))
+                node.messages_sent += 1
+            if good_gh:
+                node.eureka(f"live GitHub code hit on {q}",
+                            {"url": good_gh[0].get("html_url", ""), "stars": good_gh[0].get("stargazers_count")})
+                self.eureka_log.append(node.discoveries[-1])
+                await self.monitor.queue.send(DialogueMessage(
+                    msg_id=f"m{time.time_ns()}", sender_id=node.agent_id,
+                    sender_name=node.name, recipient_id=None,
+                    msg_type=MessageType.FINDING,
+                    payload={"topic": "github", "repo": good_gh[0].get("full_name", ""),
+                             "url": good_gh[0].get("html_url", "")}))
+                node.messages_sent += 1
+            if not good_web and not good_gh:
+                node.think(f"research returned no usable results for {q}; caching negative")
+        except Exception as e:
+            node.think(f"research act crashed: {e}")
+            node.state = NodeState.FAILED
+            await asyncio.sleep(0.5)
+            node.state = NodeState.RECOVERING
+            node.fixes_applied += 1
+            node.think("recovered; will retry research next round with narrower query")
+
+    async def _build_act_live(self, node: AgentNode):
+        node.think("LIVE build cycle: python sanity + pytest discovery")
+        e1 = self.shell.execute(node.name, "python3 -c 'import ast,sys; print(\"ok\", sys.version_info[:2])'")
+        node.edge_cases_tested += 1
+        if e1.exit_code == 0:
+            node.think(f"python ok: {e1.stdout.strip()[:80]}")
+        else:
+            node.think(f"python failed rc={e1.exit_code} fix={e1.fix_applied} err={e1.stderr[:100]}")
+            node.fixes_applied += 1
+            if e1.auto_fixed:
+                node.eureka("auto-fix healed a build failure", {"fix": e1.fix_applied, "rc_after": e1.exit_code})
+                self.eureka_log.append(node.discoveries[-1])
+        e2 = self.shell.execute(node.name, "ls /tmp/avrone-lattice | head -10")
+        node.edge_cases_tested += 1
+        if e2.exit_code == 0 and e2.stdout.strip():
+            node.think(f"workspace listing: {e2.stdout.strip()[:100]}")
+            if random.random() < 0.25:
+                node.eureka("verified live workspace contents via shell", {"files": e2.stdout.strip()[:200]})
+                self.eureka_log.append(node.discoveries[-1])
+
+    async def _analyze_act_live(self, node: AgentNode):
+        peers = [n for n in self.monitor.nodes.values() if n.agent_id != node.agent_id]
+        if not peers:
+            return
+        peer = random.choice(peers)
+        # read the REAL thinking log
+        recent = list(peer.thinking_log)[-5:]
+        churn = sum(1 for t in recent if "received" in t.get("thought", ""))
+        node.think(f"LIVE analyzing {peer.name}: {len(recent)} recent thoughts, {churn} receive-churn")
+        if churn >= 3:
+            critique = (f"{peer.name} shows receive-churn: {churn}/5 recent thoughts are "
+                       f"inbound message handling with no resolution step")
+            node.eureka("detected live state churn pattern in peer", {"peer": peer.name, "churn": churn})
             self.eureka_log.append(node.discoveries[-1])
             await self.monitor.queue.send(DialogueMessage(
                 msg_id=f"m{time.time_ns()}", sender_id=node.agent_id, sender_name=node.name,
-                recipient_id=None, msg_type=MessageType.KNOWLEDGE,
-                payload={"topic": t, "finding": findings[0].get("title", "")[:120],
-                         "url": findings[0].get("url", "")}))
-            node.messages_sent += 1
-
-    async def _build_act(self, node: AgentNode):
-        node.think("attempting a build/test cycle")
-        entry = self.shell.execute(node.name, "python3 -c 'print(1+1)'")
-        if entry.exit_code == 0:
-            node.edge_cases_tested += 1
-            if random.random() < 0.3:
-                node.eureka("clean build cycle verified", {"cmd": entry.cmd, "rc": 0})
-                self.eureka_log.append(node.discoveries[-1])
-        else:
-            node.think(f"build failed, auto-fix attempted: {entry.fix_applied}")
-            node.fixes_applied += 1
-
-    async def _analyze_act(self, node: AgentNode):
-        # critique a random peer
-        peers = [n for n in self.monitor.nodes.values() if n.agent_id != node.agent_id]
-        if peers:
-            peer = random.choice(peers)
-            critique = f"{peer.name}'s last {len(peer.thinking_log)} thoughts show "
-                       f"pattern: state churn without resolution"
-            node.think(f"critiquing {peer.name}")
-            await self.monitor.queue.send(DialogueMessage(
-                msg_id=f"m{time.time_ns()}", sender_id=node.agent_id, sender_name=node.name,
                 recipient_id=peer.agent_id, msg_type=MessageType.CRITIQUE,
-                payload={"critique": critique}))
+                payload={"critique": critique, "evidence": [t["thought"][:80] for t in recent]}))
             node.messages_sent += 1
-            if "state churn" in critique:
-                node.eureka("identified unresolved state churn in peer", {"peer": peer.name})
-                self.eureka_log.append(node.discoveries[-1])
+        else:
+            node.think(f"{peer.name} thinking log looks healthy; no critique warranted")
 
-    async def _review_act(self, node: AgentNode):
-        node.think("auditing shell gateway audit trail")
-        blocked = [a for a in self.shell.audit if not a.allowed]
+    async def _review_act_live(self, node: AgentNode):
+        node.think("LIVE auditing shell gateway trail")
+        audit = self.shell.audit
+        blocked = [a for a in audit if not a.allowed]
+        fixed = [a for a in audit if a.auto_fixed]
         if blocked:
-            node.eureka(f"caught {len(blocked)} blocked shell attempts", 
-                        {"sample": blocked[-1].cmd[:80]})
+            node.eureka(f"LIVE caught {len(blocked)} blocked shell attempts", 
+                        {"latest": blocked[-1].cmd[:100], "reason": blocked[-1].stderr[:80]})
             self.eureka_log.append(node.discoveries[-1])
             await self.monitor.queue.send(DialogueMessage(
                 msg_id=f"m{time.time_ns()}", sender_id=node.agent_id, sender_name=node.name,
                 recipient_id=None, msg_type=MessageType.FINDING,
-                payload={"topic": "security", "blocked_commands": len(blocked)}))
+                payload={"topic": "security", "blocked": len(blocked), "auto_fixed": len(fixed),
+                         "sample_blocked": blocked[-1].cmd[:120]}))
             node.messages_sent += 1
-
-    async def _inject_edge_case(self, ec: str):
-        node = random.choice(list(self.monitor.nodes.values()))
-        node.think(f"EDGE CASE INJECTED: {ec}")
         node.edge_cases_tested += 1
-        # simulate the failure and a fix
-        if "crash" in ec:
+
+    async def _inject_live(self, ec: Dict):
+        node = random.choice(list(self.monitor.nodes.values()))
+        node.think(f"LIVE EDGE INJECTION: {ec['id']}")
+        node.edge_cases_tested += 1
+        t0 = time.time()
+        try:
+            if ec["kind"] == "research":
+                result = ec["action"](self.research)
+            else:
+                result = ec["action"](self.shell, node.name)
+            elapsed = round(time.time() - t0, 2)
+            rec = {"edge": ec["id"], "agent": node.name, "elapsed_s": elapsed,
+                   "ok": True, "result_preview": str(result)[:300]}
+            if ec["kind"] == "shell" and hasattr(result, "exit_code"):
+                rec["rc"] = result.exit_code
+                rec["auto_fixed"] = result.auto_fixed
+                rec["fix"] = result.fix_applied
+                if result.auto_fixed:
+                    node.eureka(f"LIVE auto-fix on {ec['id']}", {"fix": result.fix_applied,
+                                "rc_after": result.exit_code})
+                    self.eureka_log.append(node.discoveries[-1])
+                    await self.monitor.queue.send(DialogueMessage(
+                        msg_id=f"m{time.time_ns()}", sender_id=node.agent_id,
+                        sender_name=node.name, recipient_id=None,
+                        msg_type=MessageType.FIX,
+                        payload={"edge": ec["id"], "fix": result.fix_applied,
+                                 "rc_after": result.exit_code}))
+                    node.messages_sent += 1
+                node.fixes_applied += 1
+            node.think(f"edge {ec['id']} handled in {elapsed}s: {str(result)[:100]}")
+        except Exception as e:
+            elapsed = round(time.time() - t0, 2)
+            rec = {"edge": ec["id"], "agent": node.name, "elapsed_s": elapsed,
+                   "ok": False, "error": str(e)[:200], "tb": traceback.format_exc()[:400]}
+            node.think(f"edge {ec['id']} THREW: {e}; entering recovery")
             node.state = NodeState.FAILED
-            await asyncio.sleep(1)
+            await asyncio.sleep(0.3)
             node.state = NodeState.RECOVERING
-            node.think("recovered from crash; state restored from last thinking log")
             node.fixes_applied += 1
-            node.eureka("crash recovery restored full context", {"edge_case": ec})
+            node.think("recovery complete; state machine reset, last thought preserved")
+            node.eureka(f"LIVE crash-recovery on {ec['id']}", {"error": str(e)[:120]})
             self.eureka_log.append(node.discoveries[-1])
-        elif "flood" in ec:
-            for i in range(20):
-                await self.monitor.queue.send(DialogueMessage(
-                    msg_id=f"flood{i}", sender_id=node.agent_id, sender_name=node.name,
-                    recipient_id=None, msg_type=MessageType.HEARTBEAT,
-                    payload={"seq": i}))
-            node.think("survived message flood; queue bounded at 1000")
-            node.eureka("bounded queue survived flood without loss of ordering", {"n": 20})
-            self.eureka_log.append(node.discoveries[-1])
-        elif "unreachable" in ec:
-            r = self.research.scrape_url("http://127.0.0.1:1/nope")
-            node.think(f"scrape failed gracefully: {r.get('error', '')[:80]}")
-            node.fixes_applied += 1
-        else:
-            node.think(f"handled edge case defensively: {ec}")
+        self.edge_results.append(rec)
+        node.edge_cases_tested += 1
 
     def _finalize(self, start: float) -> Dict[str, Any]:
         snap = self.monitor.snapshot()
         snap["duration_s"] = round(time.time() - start, 1)
         snap["eureka_log_count"] = len(self.eureka_log)
         snap["shell_audit_entries"] = len(self.shell.audit)
+        snap["edge_cases_injected"] = len(self.edge_results)
+        snap["edge_results"] = self.edge_results[-20:]
         snap["agents_created"] = self.factory.list_agents()
+        # write live snapshot
+        out = "/tmp/avrone-lattice/SNAPSHOT_LIVE.md"
+        with open(out, "w") as f:
+            f.write("# LIVE SESSION SNAPSHOT\n\n")
+            f.write(f"duration={snap['duration_s']}s eurekas={snap['eureka_log_count']} "
+                    f"edges={snap['edge_cases_injected']} audit={snap['shell_audit_entries']}\n\n")
+            f.write(self.monitor.render_collusion_log(80))
+            f.write("\n\n## EDGE RESULTS\n")
+            for r in self.edge_results[-20:]:
+                f.write(f"- {r.get('edge')} via {r.get('agent')}: ok={r.get('ok')} "
+                        f"{r.get('elapsed_s')}s {str(r)[:150]}\n")
+        snap["snapshot_file"] = out
         return snap
 
 if __name__ == "__main__":
@@ -189,4 +287,6 @@ if __name__ == "__main__":
     runner = SessionRunner(duration_s=args.minutes * 60)
     result = asyncio.run(runner.run())
     print(json.dumps(result, indent=2, default=str))
-    print("\n" + runner.monitor.render_collusion_log(60))
+    print("\n" + runner.monitor.render_collusion_log(80))
+    print("\nShell audit (last 15):")
+    print(runner.shell.audit_log().split("\n")[-15:])

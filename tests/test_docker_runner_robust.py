@@ -259,11 +259,18 @@ def test_docker_run_tool_removes_container_on_timeout(tmp_path, monkeypatch):
     calls = []
 
     class R:
+        kind = "docker"
+        workspace = tmp_path
+
         async def _exec(self, argv, cmd, timeout):
             calls.append(argv)
             return CommandResult(cmd, -1, "", "command timed out", timed_out=argv[1] == "run")
+    from avrone import agentfs
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")
+    monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", "1")
     s = SimpleNamespace(agents_can_shell=True, allow_network=False, command_timeout=1, workspace=tmp_path)
-    ctx = SimpleNamespace(core=SimpleNamespace(settings=s, runner=R()), agent_dir=None)
+    agent_home = agentfs.agent_dir(tmp_path, "docker-run-test")
+    ctx = SimpleNamespace(core=SimpleNamespace(settings=s, runner=R()), agent_dir=agent_home)
     monkeypatch.setattr(te, "_ws", lambda c: tmp_path)
     out = run(te.t_docker_run(ctx, {"image": "alpine", "cmd": "sleep 999"}))
     name = calls[0][calls[0].index("--name") + 1]

@@ -28,10 +28,7 @@ def env(tmp_path, monkeypatch):
     run(runner.start())
     codex = Codex(s.data_dir)
     core = SimpleNamespace(settings=s, runner=runner, codex=codex)
-    from avrone.agentfs import agent_dir
-    private_dir = agent_dir(s.workspace, "worker-1")
-    ctx = SimpleNamespace(core=core, run_id="run1", name="Worker-1", depth=0,
-                           agent_id="worker-1", agent_dir=private_dir)
+    ctx = SimpleNamespace(core=core, run_id="run1", name="Worker-1", depth=0)
     reg = ToolRegistry()
     tx.register_extra_tools(reg)
     monkeypatch.setattr(tx, "HTTP_TRANSPORT", None)
@@ -108,6 +105,9 @@ def test_edit_file(env):
 
 @pytest.mark.skipif(not shutil.which("git"), reason="git not installed")
 def test_git(env):
+    from avrone.agentfs import agent_dir
+    env.ctx.agent_dir = agent_dir(env.ws, "worker-1")
+    env.ctx.agent_id = "worker-1"
     out = call(env, "git", args="init -q")
     assert "[exit 0]" in out
     (env.ctx.agent_dir / "x.txt").write_text("x")
@@ -159,6 +159,9 @@ def test_docker_run_unavailable(env, monkeypatch):
 
 
 def test_docker_run_builds_command(env, monkeypatch):
+    from avrone.agentfs import agent_dir
+    env.ctx.agent_dir = agent_dir(env.ws, "worker-1")
+    env.ctx.agent_id = "worker-1"
     monkeypatch.setattr(tx.shutil, "which", lambda name: "/usr/bin/docker")
     seen = {}
 
@@ -355,11 +358,12 @@ def test_agent_commands_block_host_runner_without_explicit_opt_in(env, monkeypat
     assert python.startswith("ERROR: agent execution is blocked")
     git = call(env, "git", args="status")
     assert git.startswith("ERROR: agent execution is blocked")
-    assert not (env.ctx.agent_dir / "host-pwned").exists()
+    assert not (env.ws / "host-pwned").exists()
 
 
 def test_docker_run_requires_private_agent_directory(env, monkeypatch):
     from avrone.tools_extra import t_docker_run
+    monkeypatch.setattr(tx.shutil, "which", lambda name: "/usr/bin/docker")
     monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", "allow")
     ctx = SimpleNamespace(core=env.ctx.core, run_id="run1", name="NoDir", depth=0)
     out = run(t_docker_run(ctx, {"image": "alpine", "cmd": "echo hi"}))

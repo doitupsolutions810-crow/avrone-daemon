@@ -386,3 +386,20 @@ def test_fleet_privileged_tier_reporting(tmp_path):
     env["AVRONE_FLEET_ALLOW"] = "router1"
     rep = d.run_doctor(_settings(tmp_path), env=env, which=_docker, sockets=_sock(tmp_path))
     assert _by_name(rep)["security.fleet_privileged"][0]["status"] == "info"
+
+
+def test_doctor_blocks_host_shell_without_explicit_override(tmp_path):
+    rep = d.run_doctor(_settings(tmp_path, runner="local"), env=_safe_env(), which=_nodocker, sockets=())
+    assert rep["toggles"]["host_shell"] == "off"
+    assert rep["toggles"]["agent_host_execution"] == "deny"
+
+
+def test_doctor_reports_host_shell_only_after_explicit_override(tmp_path):
+    rep = d.run_doctor(
+        _settings(tmp_path, runner="local"),
+        env=_safe_env(AVRONE_AGENT_HOST_EXECUTION="allow"),
+        which=_nodocker,
+        sockets=(),
+    )
+    assert rep["toggles"]["host_shell"] == "on"
+    assert rep["toggles"]["agent_host_execution"] == "allow"

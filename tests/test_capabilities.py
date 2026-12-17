@@ -27,13 +27,13 @@ def test_docker_shell_is_degraded_until_per_agent_runtime_is_enabled():
 
 def test_persistent_agent_home_enables_per_agent_runtime():
     report = capability_snapshot(_core("docker"), env={"AVRONE_AGENT_CONTAINER": "persistent"})
-    assert report["capabilities"]["per_agent_container"]["status"] == "ready"
-    assert report["capabilities"]["agent_shell"]["status"] == "ready"
+    assert report["capabilities"]["per_agent_container"]["status"] == "configured_unverified"
+    assert report["capabilities"]["agent_shell"]["status"] == "configured_unverified"
 
 
 def test_isolated_command_mode_enables_confined_shell():
     report = capability_snapshot(_core("docker"), env={"AVRONE_AGENT_DOCKER_ISOLATE": "1"})
-    assert report["capabilities"]["agent_shell"]["status"] == "ready"
+    assert report["capabilities"]["agent_shell"]["status"] == "configured_unverified"
 
 
 def test_local_runner_is_reported_as_unsafe_host_execution():

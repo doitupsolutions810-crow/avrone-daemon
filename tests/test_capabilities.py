@@ -17,11 +17,20 @@ def _core(runner="docker", *, shell=True, network=False, mode="live", tools=()):
     )
 
 
-def test_docker_shell_is_degraded_until_per_agent_runtime_is_enabled():
+def test_default_docker_mode_configures_per_agent_home_but_requires_first_use_verification():
     report = capability_snapshot(_core("docker"), env={})
     shell = report["capabilities"]["agent_shell"]
-    assert shell["status"] == "degraded"
+    assert shell["status"] == "configured_unverified"
     assert shell["enabled"] is True
+    assert report["capabilities"]["per_agent_container"]["status"] == "configured_unverified"
+    assert "verified only when provisioned on first use" in report["capabilities"]["per_agent_container"]["summary"]
+
+
+def test_explicit_legacy_shared_container_mode_is_degraded():
+    report = capability_snapshot(_core("docker"), env={"AVRONE_AGENT_CONTAINER": "off"})
+    shell = report["capabilities"]["agent_shell"]
+    assert shell["status"] == "degraded"
+    assert report["capabilities"]["per_agent_container"]["status"] == "opt_in"
     assert "process isolation is not per-agent" in shell["summary"]
 
 

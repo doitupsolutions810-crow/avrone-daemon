@@ -884,6 +884,35 @@ async def run_log(run_id: str, request: Request, x_admin_token: str | None = Hea
     return SafeJSONResponse(events, headers=headers)
 
 
+@app.get("/api/runs/{run_id}/messages")
+async def run_messages(run_id: str, request: Request, limit: int = 100,
+                       x_admin_token: str | None = Header(default=None)):
+    """Return the durable agent dialogue events for one run, newest bounded slice last."""
+    require_local(request, x_admin_token)
+    if not 1 <= limit <= 500:
+        raise HTTPException(400, "limit must be between 1 and 500")
+    from .bridge import safe_run_id
+    if safe_run_id(run_id) != run_id:
+        raise HTTPException(400, "bad run id")
+    cx = core().codex
+    events = await asyncio.to_thread(cx.replay, run_id)
+    if not events:
+        raise HTTPException(404, f"no run {run_id!r}")
+    kinds = {
+        "agent.message", "agent.message_received", "agent.message_dropped",
+        "agent.message_refused",
+    }
+    dialogue = [event for event in events if event.get("kind") in kinds]
+    shown = dialogue[-limit:]
+    return {
+        "run_id": run_id,
+        "count": len(shown),
+        "total": len(dialogue),
+        "has_more": len(dialogue) > limit,
+        "messages": shown,
+    }
+
+
 @app.get(FUSION_BLACKBOARD_PATH)
 async def blackboard_get(since: str | None = None, x_admin_token: str | None = Header(default=None)):
     """Fan-in of this node's bridge posts, oldest first. Admin token, not loopback."""

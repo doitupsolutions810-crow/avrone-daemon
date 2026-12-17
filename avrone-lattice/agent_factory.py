@@ -33,6 +33,10 @@ ROLE_PRESETS = {
                    "and adapt to the learner's level."},
 }
 
+# Keys the provisioner actually accepts beyond the explicit ones below.
+_ALLOWED_PROVISION_KW = {"cpu_quota", "mem_max", "tasks_max"}
+
+
 class AgentFactory:
     """Create named agents with custom instructions; spawn children that inherit + extend."""
     def __init__(self, monitor: LatticeMonitor, provisioner: AgentNodeProvisioner):
@@ -55,10 +59,11 @@ class AgentFactory:
         for extra in extra_instructions:
             instructions += "\n\nCUSTOM INSTRUCTIONS FROM USER:\n" + extra
 
-        # Explicit overrides are extracted before the provision call; passing either
-        # key through **provision_kwargs would duplicate the keyword above.
         skills = provision_kwargs.pop("skills", preset["skills"])
         tools = provision_kwargs.pop("tools", preset["tools"])
+        # Belt and suspenders: drop anything the provisioner doesn't accept.
+        provision_kwargs = {k: v for k, v in provision_kwargs.items()
+                            if k in _ALLOWED_PROVISION_KW}
         node = self.provisioner.provision(
             name=name, role=role, instructions=instructions,
             parent_id=parent_id, skills=skills, tools=tools,

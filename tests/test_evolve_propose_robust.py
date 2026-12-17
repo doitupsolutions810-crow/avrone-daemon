@@ -17,6 +17,8 @@ from avrone.sovereign import CommandResult
 
 class Runner:
     def __init__(self, ws):
+        # Deliberately host-backed test double; agent execution policy is opt-in in conftest.
+        self.kind = "local"
         self.workspace = ws
         self.cmds = []
 

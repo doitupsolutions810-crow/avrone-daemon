@@ -17,6 +17,22 @@ audit_log = "/tmp/avrone-lattice/shell_audit.log"
 [research]
 github_token = "${AVRONE_GH_TOKEN}"
 cache_enabled = true
+allow_public = true
+
+# Repos the agents are allowed to deep-study. Scoped to your account.
+[research.allowlist]
+repos = [
+  "doitupsolutions810-crow/control12-workspace",
+  "doitupsolutions810-crow/crow-net-device-platform",
+  "doitupsolutions810-crow/sovereign-agent-host",
+  "doitupsolutions810-crow/ollama-agent-trinity",
+  "doitupsolutions810-crow/trinity-core",
+  "doitupsolutions810-crow/living-intermediate-control-plane",
+  "doitupsolutions810-crow/avrone-daemon",
+  "doitupsolutions810-crow/crow-os",
+  "doitupsolutions810-crow/attested-history",
+  "doitupsolutions810-crow/trinity-evolutions",
+]
 
 [dialogue]
 queue_bound = 1000

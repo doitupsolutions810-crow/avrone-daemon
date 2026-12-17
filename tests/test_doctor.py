@@ -162,8 +162,11 @@ def test_docker_socket_not_accessible(tmp_path, monkeypatch):
 
 
 def test_auto_and_local_runner_info(tmp_path):
-    with_docker = d.check_docker("auto", _docker, {}, sockets=())[0]
-    assert with_docker.status == "warn" and "selects Docker only" in with_docker.detail
+    with_docker = d.check_docker("auto", _docker, {}, sockets=_sock(tmp_path))[0]
+    assert with_docker.status == "info" and "selects Docker only" in with_docker.detail
+    cli_without_daemon = d.check_docker("auto", _docker, {}, sockets=())[0]
+    assert cli_without_daemon.status == "warn"
+    assert "will not fall back to the host runner" in cli_without_daemon.hint
     without_docker = d.check_docker("auto", _nodocker, {}, sockets=())[0]
     assert without_docker.status == "fail"
     assert "host-runner fallback is disabled" in without_docker.detail

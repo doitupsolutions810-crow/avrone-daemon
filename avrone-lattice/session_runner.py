@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Session runner: LIVE execution. Edge cases hit real shell gateway and
-research tools against real targets. No simulated outcomes."""
+research tools against real targets. No simulated outcomes.
+Bootstrap: normalizes workdir to absolute path, mirrors artifacts to cwd."""
 from __future__ import annotations
 import asyncio, json, time, random, traceback, os, socket
 from typing import Any, Dict, List, Optional
+from pathlib import Path
 from lattice_core import (AgentNode, NodeState, MessageType, DialogueMessage,
                           LatticeMonitor)
 from agent_factory import AgentFactory
@@ -31,7 +33,7 @@ EDGE_CASES = [
     {"id": "concurrent_write", "kind": "shell",
      "action": lambda sg, n: sg.execute(n, "python3 -c '
 import threading
-open(\"/tmp/avrone-lattice/concurrent.txt\",\"w\").write(\"")
+open(\"/tmp/avrone-lattice/concurrent.txt\",\"w\").write(\"\")
 def w(i): open(\"/tmp/avrone-lattice/concurrent.txt\",\"a\").write(str(i))
 [threading.Thread(target=w,args=(i,)).start() for i in range(20)]
 time.sleep(1)
@@ -52,15 +54,20 @@ print(open(\"/tmp/avrone-lattice/concurrent.txt\").read())
 class SessionRunner:
     """Live session: real commands, real scrapes, real fixes, real logs."""
     def __init__(self, duration_s: int = 600, workdir: str = "/tmp/avrone-lattice"):
+        # normalize workdir to absolute path regardless of invocation cwd
+        self.workdir = str(Path(workdir).resolve())
         self.duration = duration_s
         self.monitor = LatticeMonitor()
         self.provisioner = AgentNodeProvisioner(self.monitor)
         self.factory = AgentFactory(self.monitor, self.provisioner)
-        self.shell = ShellGateway(workdir=workdir)
+        self.shell = ShellGateway(workdir=self.workdir)
         self.research = ResearchTools()
         self.eureka_log: List[Dict] = []
         self.edge_results: List[Dict] = []
-        os.makedirs(workdir, exist_ok=True)
+        os.makedirs(self.workdir, exist_ok=True)
+        # mirror point: also keep a repo-root-relative artifacts dir
+        self.artifacts = Path(os.getcwd()) / "artifacts"
+        self.artifacts.mkdir(parents=True, exist_ok=True)
 
     async def run(self, seed_agents: List[Dict[str, str]] = None) -> Dict[str, Any]:
         seed_agents = seed_agents or [
@@ -178,7 +185,6 @@ class SessionRunner:
         if not peers:
             return
         peer = random.choice(peers)
-        # read the REAL thinking log
         recent = list(peer.thinking_log)[-5:]
         churn = sum(1 for t in recent if "received" in t.get("thought", ""))
         node.think(f"LIVE analyzing {peer.name}: {len(recent)} recent thoughts, {churn} receive-churn")
@@ -265,8 +271,8 @@ class SessionRunner:
         snap["edge_cases_injected"] = len(self.edge_results)
         snap["edge_results"] = self.edge_results[-20:]
         snap["agents_created"] = self.factory.list_agents()
-        # write live snapshot
-        out = "/tmp/avrone-lattice/SNAPSHOT_LIVE.md"
+        # write live snapshot to normalized workdir AND artifacts mirror
+        out = str(Path(self.workdir) / "SNAPSHOT_LIVE.md")
         with open(out, "w") as f:
             f.write("# LIVE SESSION SNAPSHOT\n\n")
             f.write(f"duration={snap['duration_s']}s eurekas={snap['eureka_log_count']} "
@@ -276,15 +282,23 @@ class SessionRunner:
             for r in self.edge_results[-20:]:
                 f.write(f"- {r.get('edge')} via {r.get('agent')}: ok={r.get('ok')} "
                         f"{r.get('elapsed_s')}s {str(r)[:150]}\n")
+        # mirror into artifacts dir for CI pickup
+        try:
+            (self.artifacts / "SNAPSHOT_LIVE.md").write_text(Path(out).read_text())
+        except Exception:
+            pass
         snap["snapshot_file"] = out
+        snap["workdir"] = self.workdir
         return snap
 
 if __name__ == "__main__":
     import argparse
     p = argparse.ArgumentParser()
     p.add_argument("--minutes", type=int, default=10)
+    p.add_argument("--duration", type=int, default=None)
     args = p.parse_args()
-    runner = SessionRunner(duration_s=args.minutes * 60)
+    dur = args.duration if args.duration else args.minutes * 60
+    runner = SessionRunner(duration_s=dur)
     result = asyncio.run(runner.run())
     print(json.dumps(result, indent=2, default=str))
     print("\n" + runner.monitor.render_collusion_log(80))

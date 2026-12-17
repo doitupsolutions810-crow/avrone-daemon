@@ -172,10 +172,14 @@ class SessionRunner:
             node.think(f"python ok: {e1.stdout.strip()[:80]}")
         else:
             node.think(f"python failed rc={e1.exit_code} fix={e1.fix_applied} err={e1.stderr[:100]}")
-            node.fixes_applied += 1
             if e1.auto_fixed:
+                node.fixes_applied += 1
                 node.eureka("auto-fix healed a build failure", {"fix": e1.fix_applied, "rc_after": e1.exit_code})
                 self.eureka_log.append(node.discoveries[-1])
+            elif not e1.allowed:
+                node.think("shell action was blocked by runtime policy; no fix is counted")
+            else:
+                node.think("command failed; no verified remediation was applied")
         e2 = self.shell.execute(node.name, "ls -la . | head -10")
         node.edge_cases_tested += 1
         if e2.exit_code == 0 and e2.stdout.strip():
@@ -245,6 +249,7 @@ class SessionRunner:
                 rec["auto_fixed"] = result.auto_fixed
                 rec["fix"] = result.fix_applied
                 if result.auto_fixed:
+                    node.fixes_applied += 1
                     node.eureka(f"LIVE auto-fix on {ec['id']}", {"fix": result.fix_applied,
                                 "rc_after": result.exit_code})
                     self.eureka_log.append(node.discoveries[-1])
@@ -255,7 +260,10 @@ class SessionRunner:
                         payload={"edge": ec["id"], "fix": result.fix_applied,
                                  "rc_after": result.exit_code}))
                     node.messages_sent += 1
-                node.fixes_applied += 1
+                elif not result.allowed:
+                    node.think(f"edge {ec['id']} blocked by runtime policy; no fix counted")
+                elif result.exit_code != 0:
+                    node.think(f"edge {ec['id']} failed; no verified fix was applied")
             node.think(f"edge {ec['id']} handled in {elapsed}s: {str(result)[:100]}")
         except Exception as e:
             elapsed = round(time.time() - t0, 2)
@@ -265,7 +273,7 @@ class SessionRunner:
             node.state = NodeState.FAILED
             await asyncio.sleep(0.3)
             node.state = NodeState.RECOVERING
-            node.fixes_applied += 1
+            node.recoveries += 1
             node.think("recovery complete; state machine reset, last thought preserved")
             node.eureka(f"LIVE crash-recovery on {ec['id']}", {"error": str(e)[:120]})
             self.eureka_log.append(node.discoveries[-1])
@@ -277,6 +285,8 @@ class SessionRunner:
         snap["duration_s"] = round(time.time() - start, 1)
         snap["eureka_log_count"] = len(self.eureka_log)
         snap["shell_audit_entries"] = len(self.shell.audit)
+        snap["verified_fixes_applied"] = sum(n.fixes_applied for n in self.monitor.nodes.values())
+        snap["recoveries"] = sum(n.recoveries for n in self.monitor.nodes.values())
         snap["edge_cases_injected"] = len(self.edge_results)
         snap["edge_results"] = self.edge_results[-20:]
         snap["agents_created"] = self.factory.list_agents()

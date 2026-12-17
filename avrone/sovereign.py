@@ -464,30 +464,47 @@ class DockerRunner(Runner):
 
 
 async def establish(settings: Settings) -> Runner:
-    """Pick and boot the runner, then health-check it."""
-    choice = settings.runner
+    """Pick and boot the runner, then health-check it.
+
+    Auto mode is sandbox-only: it requires a working Docker runner and never degrades to
+    LocalRunner, because LocalRunner executes commands with the daemon's host OS identity.
+    Host execution remains available only when the operator explicitly selects AVRONE_RUNNER=local.
+    """
+    requested = settings.runner
+    choice = requested
     if choice == "auto":
-        choice = "docker" if shutil.which("docker") else "local"
+        if not shutil.which("docker"):
+            raise RuntimeError(
+                "Docker sandbox is unavailable; refusing unsafe LocalRunner fallback. "
+                "Install and start Docker, or set AVRONE_RUNNER=local explicitly to accept "
+                "host execution (not isolated)."
+            )
+        choice = "docker"
+    if choice not in {"docker", "local"}:
+        raise RuntimeError(
+            f"Unsupported AVRONE_RUNNER={requested!r}; choose auto, docker, or local"
+        )
+
     runner: Runner = DockerRunner(settings) if choice == "docker" else LocalRunner(settings)
     try:
         await runner.start()
     except Exception:
-        if choice == "docker" and settings.runner == "auto":
-            runner = LocalRunner(settings)
-            await runner.start()
-        else:
-            raise
-    check = await runner.run("echo ready", timeout=60)
-    if check.exit_code != 0 and choice == "docker" and settings.runner == "auto":
-        # docker answered but the environment can't run a command (image without a shell, a
-        # daemon that died after start): auto mode falls back to local instead of refusing to boot
+        # A runner can fail after partially creating resources. Cleanup is best-effort; never
+        # replace the original startup error and never silently change execution boundaries.
         try:
             await runner.stop()
         except Exception:  # noqa: BLE001
             pass
-        runner = LocalRunner(settings)
-        await runner.start()
-        check = await runner.run("echo ready", timeout=60)
+        raise
+
+    check = await runner.run("echo ready", timeout=60)
     if check.exit_code != 0:
-        raise RuntimeError(f"Environment health check failed: {check.text()}")
+        try:
+            await runner.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        message = f"Environment health check failed: {check.text()}"
+        if requested == "auto":
+            message += "; refusing unsafe LocalRunner fallback"
+        raise RuntimeError(message)
     return runner

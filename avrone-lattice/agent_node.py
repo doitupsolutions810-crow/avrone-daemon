@@ -28,6 +28,7 @@ class AgentNodeProvisioner:
         self.base.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.base, 0o700)
         self._workdirs_by_name: Dict[str, Path] = {}
+        self._tools_by_name: Dict[str, List[str]] = {}
 
     @staticmethod
     def _write_private(path: Path, content: str, executable: bool = False) -> None:
@@ -70,6 +71,14 @@ class AgentNodeProvisioner:
         if not isinstance(instructions, str) or len(instructions) > 4000:
             raise ValueError("Agent instructions must be a string of at most 4000 characters.")
 
+        safe_tools = list(dict.fromkeys(
+            item.strip() for item in (tools or [])
+            if isinstance(item, str) and item.strip() and len(item.strip()) <= 80
+        ))
+        safe_skills = list(dict.fromkeys(
+            item.strip() for item in (skills or [])
+            if isinstance(item, str) and item.strip() and len(item.strip()) <= 80
+        ))
         agent_id = uuid.uuid4().hex[:10]
         workdir = self.base / agent_id
         workdir.mkdir(mode=0o700)
@@ -79,6 +88,8 @@ class AgentNodeProvisioner:
             "name": clean_name,
             "role": clean_role,
             "instructions": instructions,
+            "skills": safe_skills,
+            "tools": safe_tools,
             "parent_id": parent_id,
             "requested_resources": {
                 "cpu_quota": str(cpu_quota)[:16],
@@ -102,8 +113,8 @@ class AgentNodeProvisioner:
             role=clean_role,
             instructions=instructions,
             parent_id=parent_id,
-            skills=list(skills or []),
-            tools=list(tools or []),
+            skills=safe_skills,
+            tools=safe_tools,
             workdir=str(workdir),
             runtime_status="profile_only",
             runtime_summary=(
@@ -131,6 +142,7 @@ class AgentNodeProvisioner:
             self.monitor.nodes[parent_id].children.append(agent_id)
         self.monitor.register(node)
         self._workdirs_by_name[clean_name] = workdir
+        self._tools_by_name[clean_name] = list(safe_tools)
         node.think(
             "profile and private workspace registered; no host service or process started; "
             "restricted runtime adapter remains a verification gate"
@@ -139,6 +151,10 @@ class AgentNodeProvisioner:
 
     def workdir_for_agent(self, name: str) -> Path | None:
         return self._workdirs_by_name.get(name)
+
+    def tools_for_agent(self, name: str) -> List[str]:
+        """Return the exact tool grants recorded for this agent."""
+        return list(self._tools_by_name.get(name, []))
 
     @staticmethod
     def _agent_runner_src() -> str:

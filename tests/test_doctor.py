@@ -235,7 +235,10 @@ def test_placeholder_admin_token_fails_and_weak_warns(tmp_path):
 
 
 def test_privileged_fleet_with_open_allowlist(tmp_path):
-    env = _safe_env(AVRONE_FLEET_TOKEN="f" * 32)
+    env = _safe_env(
+        AVRONE_FLEET_TOKEN="f" * 32,
+        AVRONE_AGENT_HOST_EXECUTION="allow",  # explicitly exercise the unsafe host-shell warning
+    )
     rep = d.run_doctor(_settings(tmp_path, runner="local"), env=env, which=_nodocker, sockets=())
     names = _by_name(rep)
     assert names["security.fleet"][0]["status"] == "warn"

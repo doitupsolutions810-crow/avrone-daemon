@@ -187,27 +187,24 @@ def agent_eurekas(name: str, last: int = Query(default=20, ge=1, le=50)):
     node = next((n for n in monitor.nodes.values() if n.name == name), None)
     if not node:
         raise HTTPException(404, f"agent '{name}' not found")
-    allowed_keys = {"fix", "rc_after", "files", "source", "url", "test", "status", "count", "result", "sha"}
     safe = []
     for item in node.discoveries[-last:]:
         evidence = item.get("evidence", {}) if isinstance(item, dict) else {}
-        if not isinstance(evidence, dict):
-            evidence = {}
-        bounded = {}
-        for key, value in evidence.items():
-            if key not in allowed_keys:
-                continue
-            if isinstance(value, (str, int, float, bool)):
-                bounded[key] = value[:500] if isinstance(value, str) else value
-            elif isinstance(value, list):
-                bounded[key] = [str(value_item)[:200] for value_item in value[:20]]
+        discovery = str(item.get("discovery", ""))[:500]
+        discovery = re.sub(
+            r"bearer\\s+[A-Za-z0-9._~+/-]{8,}|"
+            r"(?:api[_-]?key|token|secret|password)\\s*[:=]\\s*[^\\s,;]+",
+            "[REDACTED]",
+            discovery,
+            flags=re.IGNORECASE,
+        )
         safe.append({
             "timestamp": item.get("t"),
-            "agent": item.get("agent", node.name),
-            "discovery": str(item.get("discovery", ""))[:500],
-            "evidence": bounded,
+            "agent": str(item.get("agent", node.name))[:80],
+            "discovery": discovery,
+            "evidence": _safe_dialogue_payload(MessageType.EUREKA, evidence),
         })
-    return {"name": name, "eurekas": safe, "reasoning_visibility": "private"}
+    return {"name": str(name)[:80], "eurekas": safe, "reasoning_visibility": "private"}
 
 
 @app.delete("/agents/{name}")
@@ -238,7 +235,7 @@ def _safe_dialogue_payload(msg_type: Any, payload: Any) -> Dict[str, Any]:
         "task": {"task_id", "status", "summary"},
         "question": {"question_id", "summary"},
         "critique": {"topic", "status", "summary"},
-        "eureka": {"topic", "status", "summary", "source", "url"},
+        "eureka": {"topic", "status", "source", "url", "rc_after", "count", "sha"},
     }
     allowed = allowed_by_kind.get(str(kind), {"topic", "status", "summary"})
     safe: Dict[str, Any] = {}

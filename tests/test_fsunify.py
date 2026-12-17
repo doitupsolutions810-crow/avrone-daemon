@@ -338,6 +338,7 @@ def test_python_runner_without_cwd_falls_back(env):
 @pytest.mark.parametrize("isolate", ["0", "1"])
 def test_python_docker_paths(env, monkeypatch, isolate):
     from avrone.sovereign import DockerRunner
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")  # exercise legacy shared/per-command paths
     monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", isolate)
     r = DockerRunner(env.s)
     calls = []

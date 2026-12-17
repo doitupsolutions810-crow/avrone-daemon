@@ -10,7 +10,7 @@ from lattice_core import (AgentNode, NodeState, MessageType, DialogueMessage,
                           LatticeMonitor)
 from agent_factory import AgentFactory
 from agent_node import AgentNodeProvisioner
-from shell_gateway import ShellGateway
+from shell_gateway import DockerCommandExecutor, ShellGateway
 from research_tools import ResearchTools
 
 EDGE_CASES = [
@@ -51,9 +51,20 @@ class SessionRunner:
         self.workdir = str(Path(workdir).resolve())
         self.duration = duration_s
         self.monitor = LatticeMonitor()
-        self.provisioner = AgentNodeProvisioner(self.monitor)
+        self.agent_base = Path(self.workdir) / "agents"
+        self.agent_base.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(self.agent_base, 0o700)
+        self.provisioner = AgentNodeProvisioner(self.monitor, base=self.agent_base)
         self.factory = AgentFactory(self.monitor, self.provisioner)
-        self.shell = ShellGateway(workdir=self.workdir)
+        self.shell_executor = DockerCommandExecutor(
+            base_dir=self.agent_base,
+            image=os.environ.get("AVRONE_LATTICE_DOCKER_IMAGE", "python:3.12-slim"),
+        )
+        self.shell = ShellGateway(
+            workdir=self.agent_base,
+            executor=self.shell_executor,
+            workdir_resolver=self.provisioner.workdir_for_agent,
+        )
         self.research = ResearchTools()
         self.eureka_log: List[Dict] = []
         self.edge_results: List[Dict] = []
@@ -165,7 +176,7 @@ class SessionRunner:
             if e1.auto_fixed:
                 node.eureka("auto-fix healed a build failure", {"fix": e1.fix_applied, "rc_after": e1.exit_code})
                 self.eureka_log.append(node.discoveries[-1])
-        e2 = self.shell.execute(node.name, "ls /tmp/avrone-lattice | head -10")
+        e2 = self.shell.execute(node.name, "ls -la . | head -10")
         node.edge_cases_tested += 1
         if e2.exit_code == 0 and e2.stdout.strip():
             node.think(f"workspace listing: {e2.stdout.strip()[:100]}")
@@ -224,6 +235,11 @@ class SessionRunner:
             elapsed = round(time.time() - t0, 2)
             rec = {"edge": ec["id"], "agent": node.name, "elapsed_s": elapsed,
                    "ok": True, "result_preview": str(result)[:300]}
+            if ec["kind"] == "shell" and hasattr(result, "allowed"):
+                rec["ok"] = bool(result.allowed)
+                rec["status"] = "executed" if result.allowed else "blocked"
+                if not result.allowed:
+                    rec["blocked_reason"] = str(result.stderr)[:240]
             if ec["kind"] == "shell" and hasattr(result, "exit_code"):
                 rec["rc"] = result.exit_code
                 rec["auto_fixed"] = result.auto_fixed
@@ -264,6 +280,15 @@ class SessionRunner:
         snap["edge_cases_injected"] = len(self.edge_results)
         snap["edge_results"] = self.edge_results[-20:]
         snap["agents_created"] = self.factory.list_agents()
+        snap["shell_capability"] = self.shell.capability_status()
+        snap["runtime_summary"] = {
+            "orchestration": "in_process",
+            "independent_agent_processes": "adapter_required",
+            "systemd_per_agent": "unsupported_in_current_runtime",
+            "mcp_per_agent": "not_started",
+            "network_egress": "disabled_in_shell_containers",
+            "host_shell_fallback": "denied",
+        }
         # write live snapshot to normalized workdir AND artifacts mirror
         out = str(Path(self.workdir) / "SNAPSHOT_LIVE.md")
         with open(out, "w") as f:

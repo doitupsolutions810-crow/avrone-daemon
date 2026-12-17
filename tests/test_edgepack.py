@@ -61,8 +61,8 @@ class FakeDocker:
 
 
 # ------------------------------------------------------------------ 1. persistent container argv
-def test_defaults_off():
-    assert ac.container_mode() == "off"
+def test_defaults_persistent():
+    assert ac.container_mode() == "persistent"
     assert ac.mem_mb() == 512 and ac.cpus() == 1.0 and ac.idle_secs() == 600.0
 
 
@@ -71,6 +71,8 @@ def test_mode_and_limits_env(monkeypatch):
     monkeypatch.setenv("AVRONE_AGENT_MEM_MB", "1024")
     monkeypatch.setenv("AVRONE_AGENT_CPUS", "2.5")
     assert ac.container_mode() == "persistent" and ac.mem_mb() == 1024 and ac.cpus() == 2.5
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")
+    assert ac.container_mode() == "off"  # explicit operator opt-out remains supported
     monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "yes-please")
     monkeypatch.setenv("AVRONE_AGENT_MEM_MB", "junk")
     monkeypatch.setenv("AVRONE_AGENT_CPUS", "-3")

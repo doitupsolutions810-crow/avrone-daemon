@@ -18,6 +18,7 @@ export AVRONE_AGENT_FS="${AVRONE_AGENT_FS:-1}"
 export AVRONE_AGENT_HOST_EXECUTION="deny"
 export AVRONE_AGENTS_CAN_SHELL="${AVRONE_AGENTS_CAN_SHELL:-true}"
 export AVRONE_ALLOW_NETWORK="${AVRONE_ALLOW_NETWORK:-true}"
+export AVRONE_AGENT_ALLOW_NETWORK="${AVRONE_AGENT_ALLOW_NETWORK:-false}"
 export AVRONE_DATA_DIR="${AVRONE_DATA_DIR:-./data}"
 
 fail() {
@@ -144,7 +145,7 @@ print(json.dumps({
     "provider_configured": provider,
     "runner_verified": "docker",
     "host_execution": "denied",
-    "network_policy": "node/docker scoped; per-agent egress allowlists unsupported",
+    "network_policy": "server research network follows AVRONE_ALLOW_NETWORK; direct agent-shell egress follows AVRONE_AGENT_ALLOW_NETWORK (default off); per-agent destination allowlists unsupported",
     "profile_chat": "stored_not_executed",
     "public_bind": "disabled"
 }, indent=2))

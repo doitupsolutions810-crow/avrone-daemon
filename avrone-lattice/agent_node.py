@@ -41,7 +41,8 @@ class AgentNodeProvisioner:
         self.monitor = monitor
         self.base = base
 
-    def provision(self, name: str, role: str, instructions: str,
+    def provision(self, name: str, role: str, *,
+                  instructions: str,
                   parent_id: Optional[str] = None,
                   cpu_quota: str = "50%", mem_max: str = "512M",
                   tasks_max: int = 64, skills: List[str] = None,

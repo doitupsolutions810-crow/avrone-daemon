@@ -74,3 +74,11 @@ runtime is connected.
 All standalone lattice API routes require the dedicated `AVRONE_LATTICE_ADMIN_TOKEN`; without it the API fails closed. Send the token in the `X-Lattice-Admin-Token` header. Keep it in server-side secret configuration only; never put it in browser code or logs. Remote deployments also require TLS, a trusted reverse proxy, rate limiting and network controls.
 
 The operator activity route returns bounded event summaries, runtime status and verification counters. The legacy `/agents/{name}/thinking` endpoint returns HTTP 410. Private reasoning is not exposed. Eureka responses are bounded and filter evidence to a small allowlist of safe fields. The lattice monitor remains in-memory; it is not a replacement for the durable Agent Studio profile and conversation store.
+
+
+## Dialogue and monitor APIs
+
+- `GET /dialogue/messages?last=50` returns a bounded view of typed same-run messages. It preserves sender/recipient, type, timestamp, acknowledgment and safe evidence fields; raw critique excerpts, command contents, prompt/instruction fields and credential-like values are excluded.
+- `GET /dialogue/knowledge` reads the real queue knowledge index.
+- `GET /monitor/snapshot` returns agent state, runtime capability declarations, counters, safe events and queue counts. It does not return private instructions, environment secrets or raw thought logs.
+- All routes require `X-Lattice-Admin-Token` matching `AVRONE_LATTICE_ADMIN_TOKEN`. Keep the token in server-side secret configuration and deploy behind TLS, a trusted reverse proxy, rate limiting and network controls.

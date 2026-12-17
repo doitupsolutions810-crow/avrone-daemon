@@ -54,7 +54,7 @@ def test_shell_gateway_blocks_denylist_before_adapter():
 def test_shell_gateway_fails_closed_without_executor(tmp_path):
     workdir = tmp_path / "agent-a"
     workdir.mkdir()
-    sg = ShellGateway(workdir=workdir)
+    sg = ShellGateway(workdir=workdir, permission_resolver=lambda _agent: ["shell_exec"])
     e = sg.execute("test", "python3 -c 'print(42)'")
     assert not e.allowed
     assert "no restricted sandbox executor" in e.stderr
@@ -65,7 +65,11 @@ def test_shell_gateway_routes_python_through_injected_sandbox(tmp_path):
     workdir = tmp_path / "agent-a"
     workdir.mkdir()
     executor = FakeSandboxExecutor()
-    sg = ShellGateway(workdir=workdir, executor=executor)
+    sg = ShellGateway(
+        workdir=workdir,
+        executor=executor,
+        permission_resolver=lambda _agent: ["shell_exec"],
+    )
     e = sg.execute("test", "python3 -c 'print(42)'")
     assert e.allowed and e.exit_code == 0 and "42" in e.stdout
     assert len(executor.calls) == 1
@@ -76,7 +80,11 @@ def test_shell_gateway_auto_fix_uses_same_sandbox_adapter_and_requires_success(t
     workdir = tmp_path / "agent-a"
     workdir.mkdir()
     executor = FakeSandboxExecutor(install_success=True)
-    sg = ShellGateway(workdir=workdir, executor=executor)
+    sg = ShellGateway(
+        workdir=workdir,
+        executor=executor,
+        permission_resolver=lambda _agent: ["shell_exec"],
+    )
     e = sg.execute("test", "python3 -c 'import not_a_real_module_xyz'", timeout=30)
     assert e.allowed and e.exit_code == 0
     assert e.fix_attempted == "pip3 install not_a_real_module_xyz"
@@ -88,7 +96,11 @@ def test_shell_gateway_failed_auto_fix_is_not_counted_as_applied(tmp_path):
     workdir = tmp_path / "agent-a"
     workdir.mkdir()
     executor = FakeSandboxExecutor(install_success=False)
-    sg = ShellGateway(workdir=workdir, executor=executor)
+    sg = ShellGateway(
+        workdir=workdir,
+        executor=executor,
+        permission_resolver=lambda _agent: ["shell_exec"],
+    )
     e = sg.execute("test", "python3 -c 'import not_a_real_module_xyz'", timeout=30)
     assert e.allowed and e.exit_code == 1
     assert e.fix_attempted == "pip3 install not_a_real_module_xyz"
@@ -292,8 +304,61 @@ def test_shell_gateway_binds_agent_identity_to_its_own_workspace(tmp_path):
         workdir=base,
         executor=executor,
         workdir_resolver=lambda name: {"Atlas": atlas, "Forge": forge}.get(name),
+        permission_resolver=lambda name: {"Atlas": ["shell_exec"], "Forge": []}.get(name, []),
     )
     assert sg.execute("Atlas", "python3 -c 'print(42)'").allowed
     assert executor.calls[-1][1] == atlas
-    assert sg.execute("Unknown", "python3 -c 'print(42)'").allowed is False
-    assert executor.calls[-1][1] == atlas
+    before = len(executor.calls)
+    denied = sg.execute("Forge", "python3 -c 'print(42)'")
+    assert not denied.allowed and "no delegated shell_exec" in denied.stderr
+    assert len(executor.calls) == before
+    unknown = sg.execute("Unknown", "python3 -c 'print(42)'")
+    assert not unknown.allowed and "no delegated shell_exec" in unknown.stderr
+    assert len(executor.calls) == before
+
+
+
+def test_child_agent_tool_grants_cannot_exceed_parent(tmp_path):
+    monitor = LatticeMonitor()
+    provisioner = AgentNodeProvisioner(monitor, base=tmp_path / "agents")
+    factory = AgentFactory(monitor, provisioner)
+    parent = factory.create(
+        name="Root", role="analyst",
+        custom_instructions="Read only.",
+        tools=["read_file"],
+    )
+    child = factory.spawn_child("Root", "Child", "builder")
+    assert child is not None
+    assert set(child.tools).issubset(set(parent.tools))
+    assert child.tools == ["read_file"]
+    assert provisioner.tools_for_agent("Child") == ["read_file"]
+    assert "shell_exec" not in child.tools
+    assert "write_file" not in child.tools
+
+
+def test_agent_profile_persists_own_skill_and_tool_grants(tmp_path):
+    monitor = LatticeMonitor()
+    provisioner = AgentNodeProvisioner(monitor, base=tmp_path / "agents")
+    node = provisioner.provision(
+        "Scope-Test", "reviewer", instructions="Review evidence.",
+        skills=["audit"], tools=["read_file", "github_search"],
+    )
+    profile = json.loads((Path(node.workdir) / "agent-profile.json").read_text())
+    assert profile["skills"] == ["audit"]
+    assert profile["tools"] == ["read_file", "github_search"]
+    assert provisioner.tools_for_agent("Scope-Test") == ["read_file", "github_search"]
+
+
+def test_shell_gateway_fails_closed_without_per_agent_shell_grant(tmp_path):
+    workdir = tmp_path / "agent-a"
+    workdir.mkdir()
+    executor = FakeSandboxExecutor()
+    sg = ShellGateway(
+        workdir=workdir,
+        executor=executor,
+        permission_resolver=lambda _agent: ["read_file"],
+    )
+    result = sg.execute("agent-a", "python3 -c 'print(42)'")
+    assert not result.allowed
+    assert "no delegated shell_exec" in result.stderr
+    assert executor.calls == []

@@ -377,6 +377,14 @@ def _fusion_breaker() -> tuple[int, float]:
     return threshold, min(600.0, cooldown)
 
 
+@app.get("/api/capabilities")
+async def capability_status(request: Request, x_admin_token: str | None = Header(default=None)):
+    """Read-only, local/admin capability report with explicit mitigations; never probes remote services."""
+    require_local(request, x_admin_token)
+    from .capabilities import capability_snapshot
+    return capability_snapshot(core())
+
+
 @app.get("/api/status")
 async def status():
     c = core()

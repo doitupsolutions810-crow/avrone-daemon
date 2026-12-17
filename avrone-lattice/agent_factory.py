@@ -90,6 +90,12 @@ class AgentFactory:
                  "runtime_status": n.runtime_status,
                  "runtime_summary": n.runtime_summary,
                  "runtime_capabilities": n.runtime_capabilities,
+                 "systemd_status": n.systemd_status,
+                 "shell_status": n.shell_status,
+                 "network_status": n.network_status,
+                 "mcp_status": n.mcp_status,
                  "workdir": n.workdir,
+                 "fixes_applied": n.fixes_applied,
+                 "recoveries": n.recoveries,
                  "parent": n.parent_id, "children": n.children}
                 for n in self.monitor.nodes.values()]

@@ -638,3 +638,112 @@ def test_lattice_activity_endpoint_never_returns_private_reasoning(monkeypatch):
             assert client.get("/agents/SafeLog/thinking", headers=headers).status_code == 410
     finally:
         agent_api.monitor.nodes.clear()
+
+
+
+def test_dialogue_api_is_bounded_and_redacts_private_payloads(monkeypatch):
+    from fastapi.testclient import TestClient
+    import agent_api
+    from lattice_core import DialogueMessage, MessageType
+
+    token = "lattice-test-admin-token-0123456789"
+    monkeypatch.setenv("AVRONE_LATTICE_ADMIN_TOKEN", token)
+    agent_api.monitor.queue._history.clear()
+    asyncio.run(agent_api.monitor.queue.send(DialogueMessage(
+        msg_id="message-safe-1",
+        sender_id="agent-a",
+        sender_name="Atlas",
+        recipient_id=None,
+        msg_type=MessageType.CRITIQUE,
+        payload={
+            "topic": "security",
+            "critique": "PRIVATE_CRITIQUE_TEXT",
+            "evidence": ["PRIVATE_REASONING_EXCERPT"],
+            "summary": "The sandbox refused a host-shell request.",
+            "token": "super-secret-token-value",
+        },
+    )))
+    asyncio.run(agent_api.monitor.queue.send(DialogueMessage(
+        msg_id="message-safe-2",
+        sender_id="agent-b",
+        sender_name="Forge",
+        recipient_id="agent-a",
+        msg_type=MessageType.KNOWLEDGE,
+        payload={
+            "topic": "AVRONE",
+            "source": "web",
+            "url": "https://example.com/research?token=should-not-appear#section",
+            "title": "Public documentation",
+            "raw_reasoning": "PRIVATE_THOUGHT",
+        },
+    )))
+    headers = {"X-Lattice-Admin-Token": token}
+    try:
+        with TestClient(agent_api.app) as client:
+            response = client.get("/dialogue/messages?last=1", headers=headers)
+            assert response.status_code == 200
+            payload = response.json()
+            assert len(payload["messages"]) == 1
+            serialized = json.dumps(payload)
+            assert "PRIVATE_CRITIQUE_TEXT" not in serialized
+            assert "PRIVATE_REASONING_EXCERPT" not in serialized
+            assert "PRIVATE_THOUGHT" not in serialized
+            assert "should-not-appear" not in serialized
+            assert payload["messages"][0]["payload"]["topic"] == "AVRONE"
+            assert payload["messages"][0]["payload"]["url"] == "https://example.com/research"
+    finally:
+        agent_api.monitor.queue._history.clear()
+
+
+def test_monitor_snapshot_is_operator_safe_and_reports_metrics(monkeypatch):
+    from fastapi.testclient import TestClient
+    import agent_api
+    from lattice_core import AgentNode
+
+    token = "lattice-test-admin-token-0123456789"
+    monkeypatch.setenv("AVRONE_LATTICE_ADMIN_TOKEN", token)
+    agent_api.monitor.nodes.clear()
+    node = AgentNode(agent_id="snapshot-agent", name="SnapshotAgent",
+                     role="reviewer", instructions="PRIVATE_INSTRUCTIONS")
+    node.edge_cases_tested = 5
+    node.fixes_applied = 2
+    node.recoveries = 1
+    node.think("PRIVATE_REASONING_MARKER")
+    agent_api.monitor.register(node)
+    try:
+        with TestClient(agent_api.app) as client:
+            response = client.get("/monitor/snapshot", headers={"X-Lattice-Admin-Token": token})
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["node_count"] == 1
+            assert payload["edge_cases_tested"] == 5
+            assert payload["fixes_applied"] == 2
+            assert payload["recoveries"] == 1
+            assert payload["reasoning_visibility"] == "private"
+            assert "PRIVATE_INSTRUCTIONS" not in json.dumps(payload)
+            assert "PRIVATE_REASONING_MARKER" not in json.dumps(payload)
+    finally:
+        agent_api.monitor.nodes.clear()
+
+
+def test_dialogue_knowledge_reads_the_actual_queue_index(monkeypatch):
+    from fastapi.testclient import TestClient
+    import agent_api
+    from lattice_core import DialogueMessage, MessageType
+
+    token = "lattice-test-admin-token-0123456789"
+    monkeypatch.setenv("AVRONE_LATTICE_ADMIN_TOKEN", token)
+    agent_api.monitor.queue._history.clear()
+    asyncio.run(agent_api.monitor.queue.send(DialogueMessage(
+        msg_id="knowledge-1", sender_id="agent-a", sender_name="Atlas",
+        recipient_id=None, msg_type=MessageType.KNOWLEDGE,
+        payload={"topic": "security", "url": "https://example.com"},
+    )))
+    try:
+        with TestClient(agent_api.app) as client:
+            response = client.get("/dialogue/knowledge", headers={"X-Lattice-Admin-Token": token})
+            assert response.status_code == 200
+            assert response.json()["topics"]["security"] == ["knowledge-1"]
+    finally:
+        agent_api.monitor.queue._history.clear()
+        agent_api.monitor.queue._knowledge_index.clear()

@@ -27,7 +27,10 @@ orchestration = "in_process"
 per_agent_workspace = true
 systemd_per_agent = "adapter_required"
 mcp_per_agent = "adapter_required"
-network_egress = "disabled_by_default"
+network_egress = "controller_brokered_public_only"
+agent_network_namespace = "adapter_required"
+scrape_policy = "public_http_https_pinned_ip_redirect_revalidated"
+
 
 
 [research]

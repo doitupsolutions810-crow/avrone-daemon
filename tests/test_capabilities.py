@@ -94,7 +94,11 @@ def test_snapshot_has_explicit_mitigation_and_success_criteria():
 
 
 def test_new_runtime_keeps_research_network_without_direct_shell_egress():
-    report = capability_snapshot(_core("docker", network=True, agent_network=False), env={})
+    report = capability_snapshot(
+        _core("docker", network=True, agent_network=False,
+              tools=[{"name": "web_search", "source": "builtin"}]),
+        env={},
+    )
     caps = report["capabilities"]
     assert caps["network_access"]["status"] == "shared_policy"
     assert caps["web_search"]["status"] == "available_unverified"

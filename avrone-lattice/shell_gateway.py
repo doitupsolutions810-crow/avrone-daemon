@@ -167,6 +167,7 @@ class ShellGateway:
         workdir: Path = Path("/tmp/avrone-lattice"),
         executor: Any = None,
         workdir_resolver: Callable[[str], Path | None] | None = None,
+        permission_resolver: Callable[[str], Any] | None = None,
         enable_auto_fix: bool = True,
     ):
         self.allow = [re.compile(p) for p in (allowlist or DEFAULT_ALLOWLIST)]
@@ -174,6 +175,7 @@ class ShellGateway:
         self.workdir = Path(workdir)
         self.executor = executor
         self.workdir_resolver = workdir_resolver
+        self.permission_resolver = permission_resolver
         self.enable_auto_fix = bool(enable_auto_fix)
         self.audit: List[AuditEntry] = []
         self.fix_strategies: Dict[str, Any] = {
@@ -231,6 +233,14 @@ class ShellGateway:
                 return self._blocked(entry, "BLOCKED by command denylist.")
         if not any(pattern.search(cmd) for pattern in self.allow):
             return self._blocked(entry, "BLOCKED: command is not on the sandbox allowlist.")
+        if self.permission_resolver is None:
+            return self._blocked(entry, "BLOCKED: no per-agent tool grant resolver is configured.")
+        try:
+            grants = self.permission_resolver(str(agent)[:80])
+        except Exception:
+            return self._blocked(entry, "BLOCKED: per-agent tool grants could not be verified.")
+        if not isinstance(grants, (list, tuple, set, frozenset)) or "shell_exec" not in grants:
+            return self._blocked(entry, "BLOCKED: this agent has no delegated shell_exec tool grant.")
         workdir = self._agent_workdir(agent)
         if workdir is None:
             return self._blocked(entry, "BLOCKED: no verified private workspace is registered for this agent.")

@@ -58,8 +58,16 @@ def test_inbox_reaches_live_agent(tmp_path, monkeypatch):
         async def spy(messages, **kw):
             seen.append(messages[-1]["content"])
             if len(seen) == 1:  # while the agent is mid-run, the operator messages it
+                recipient = next(iter(core.active))
+                assert not core.message_agent(
+                    recipient, "wrong run", "root/operator",
+                    message_type="handoff", run_id="different-run"
+                )
+                assert not core.message_agent(
+                    recipient, "bad type", "root/operator", message_type=[]
+                )
                 assert core.message_agent(
-                    next(iter(core.active)), "also build api.py", "root/operator",
+                    recipient, "also build api.py", "root/operator",
                     message_type="handoff", run_id="r1", message_id="test-handoff-1"
                 )
             return await orig(messages, **kw)

@@ -199,11 +199,11 @@ landed and the suite is green. End with what is still open.
 | Tool | Args | What it does |
 |---|---|---|
 | `agent_home` | `{"format"?: "text"/"json"}` | read-only: report on YOUR OWN agent home: path (relative to the workspace), bytes used vs the AVRONE_AGENT_FS_QUOTA_MB quota, file count, whether it is containe |
-| `agent_message` | `{"recipient": str, "message": str, "type"?: "handoff"|"evidence_request"|"review_request"|"finding"|"proposal"|"question"|"status"|"acknowledgement"|"message"}` | send a typed, auditable handoff or finding to a live peer in your current run; messages appear in the recipient inbox and CodeX log. |
+| `agent_message` | `{"recipient": str, "message": str, "type"?: "handoff"/"evidence_request"/"review_request"/"finding"/"proposal"/"question"/"status"/"acknowledgement"/"message"}` | send a typed, auditable handoff or finding to a live peer in your current run; messages appear in the recipient inbox and CodeX log. |
 | `agent_migrate` | `{"target"?: str}` | move YOUR agent home to a healthy peer node over the signed fleet gateway (needs AVRONE_AGENT_MIGRATE=on); target "auto" picks the coolest / least-loaded node. |
 | `agent_pack_export` | `{}` | bundle YOUR agent home (persistent dir + memory) into a verified, deterministic pack under agentpacks/; returns its name and sha256. |
 | `agent_pack_import` | `{"name": str}` | restore one of YOUR OWN agent packs (by name, from agentpacks/); hashes and paths are verified and it only replaces your home with a newer copy. |
-| `agent_peers` | `{"limit"?: int, "format"?: "json"|"text"}` | list live peer agents in your current run by name, role, parent and depth; does not expose prompts or private scratchpads. |
+| `agent_peers` | `{"limit"?: int, "format"?: "json"/"text"}` | list live peer agents in your current run by name, role, parent and depth; does not expose prompts or private scratchpads. |
 | `api_surface` | `{}` | read-only: this node's HTTP routes and who can call each (public/admin/fleet-signed), and whether admin and fleet are enabled. |
 | `artifact_save` | `{"name": str, "content": str}` | save a deliverable file under artifacts/<run_id>/ and announce it; returns its path. |
 | `bridge_post` | `{"text": str, "kind"?: str, "refs"?: [str]}` | post to this run's shared bridge (every agent in the run sees it): kind finding/question/answer/correction/conclusion (default finding); refs = ids of posts it  |

@@ -34,6 +34,10 @@ def capability_snapshot(core: Any, env: Mapping[str, str] | None = None) -> dict
     runner_requested = str(getattr(settings, "runner", env.get("AVRONE_RUNNER", "auto")) or "auto")
     shell_enabled = bool(getattr(settings, "agents_can_shell", False))
     network_enabled = bool(getattr(settings, "allow_network", False))
+    # Newer nodes separate server-side research from direct agent-container egress.
+    # Older nodes inherit the old shared network policy; report that honestly.
+    agent_network_separate = hasattr(settings, "agent_allow_network")
+    agent_network_enabled = bool(getattr(settings, "agent_allow_network", network_enabled))
     agent_fs = parse_bool(env.get("AVRONE_AGENT_FS"), True)
     docker_isolate = parse_bool(env.get("AVRONE_AGENT_DOCKER_ISOLATE"), False)
     agent_container = switch_word(env.get("AVRONE_AGENT_CONTAINER"), "persistent") == "persistent"
@@ -76,10 +80,23 @@ def capability_snapshot(core: Any, env: Mapping[str, str] | None = None) -> dict
 
     if not network_enabled:
         network_status = "disabled"
-        network_summary = "Agent network access is disabled by node policy."
+        network_summary = "Server-side search and fetch tools are blocked by the node network policy."
     else:
         network_status = "shared_policy"
-        network_summary = "Network access is enabled at node scope; per-agent egress allowlists are not available."
+        network_summary = "Server-side search/fetch tools have node-level network access; direct agent-container egress is reported separately."
+
+    if not agent_network_enabled:
+        agent_network_status = "disabled"
+        if agent_network_separate:
+            agent_network_summary = "Direct shell/container egress is disabled; agents can still use server-side search, fetch and approved MCP tools."
+        else:
+            agent_network_summary = "This runtime has no separate agent-egress switch; direct egress inherits the current node-wide network policy."
+    else:
+        agent_network_status = "shared_policy"
+        if agent_network_separate:
+            agent_network_summary = "Direct agent-container egress is enabled for the node; destination allowlists are not enforced per agent."
+        else:
+            agent_network_summary = "Direct agent-container egress inherits the node-wide network setting; destination allowlists are not enforced per agent."
 
     model_mode = str(getattr(settings, "llm_mode", "unknown"))
     provider = str(getattr(settings, "provider", "unknown"))
@@ -161,6 +178,12 @@ def capability_snapshot(core: Any, env: Mapping[str, str] | None = None) -> dict
             network_status, network_enabled, network_summary,
             "Prefer disabled networking. When needed, route through a monitored egress proxy and preserve the per-agent identity.",
             "A controlled connectivity test confirms the configured destinations and denies unapproved egress.",
+        ),        "agent_container_network": _entry(
+            agent_network_status, agent_network_enabled, agent_network_summary,
+            "Keep AVRONE_AGENT_ALLOW_NETWORK=false and use server-side search/fetch/MCP tools. If direct egress is required, use a policy-enforcing proxy with per-agent identity rather than enabling broad Docker networking.",
+            "A per-agent network-policy test proves only approved destinations are reachable, while unapproved destinations, DNS rebinding, private addresses and metadata endpoints are denied.",
+            {"separate_setting": agent_network_separate, "server_network_enabled": network_enabled,
+             "agent_network_enabled": agent_network_enabled},
         ),
         "model_provider": _entry(
             model_status, model_mode != "mock", model_summary,

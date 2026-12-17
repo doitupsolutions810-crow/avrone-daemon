@@ -86,8 +86,11 @@ def test_cascade_lambda_rejects_nan():
 def test_runs_to_detect_detects_at_alpha(p, a):
     n = gs.runs_to_detect(p, a)
     assert n is not None and n >= 1
-    # alpha is the MISS probability: after n runs the miss chance is (1-p)^n <= alpha
-    assert 1 - (1 - p) ** n >= (1 - a) - 1e-9
+    # alpha is the MISS probability: after n runs the miss chance is (1-p)^n <= alpha.
+    # Use log1p/expm1: 1 - (1-p)**n loses significant precision when p is rare
+    # (for p=1e-9, n≈6.9e8, direct subtraction under-reports detection by ~8e-9).
+    detection = -math.expm1(n * math.log1p(-p))
+    assert detection >= (1 - a) - 1e-9
 
 
 @given(p1=p_open, p2=p_open)

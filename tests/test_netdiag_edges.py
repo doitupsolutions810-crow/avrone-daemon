@@ -286,3 +286,14 @@ def test_net_tools_table_shape():
     names = [t[0] for t in netdiag.NET_TOOLS]
     assert names == ["dns_lookup", "tcp_ping", "traceroute", "rdap_whois", "ip_geo"]
     assert all(callable(t[3]) and t[2].startswith("{") for t in netdiag.NET_TOOLS)
+
+
+
+def test_rdap_rejects_non_string_target_before_network(monkeypatch):
+    def no_network(*_args, **_kwargs):
+        raise AssertionError("malformed RDAP input must be rejected before network access")
+
+    monkeypatch.setattr(netdiag, "_client", no_network)
+    for bad in ([None], {"hostname": "example.com"}, 7, True):
+        with pytest.raises(ValueError, match="query must be a string"):
+            run(netdiag.t_rdap_whois(None, {"query": bad}))

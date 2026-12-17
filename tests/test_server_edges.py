@@ -466,8 +466,10 @@ def test_establish_auto_health_failure_does_not_fall_back(tmp_path, monkeypatch)
     monkeypatch.setattr(sovereign.DockerRunner, "run", broken_health)
     monkeypatch.setattr(sovereign.DockerRunner, "stop", start)
     monkeypatch.setattr(sovereign.LocalRunner, "start", host_runner_must_not_start)
-    with pytest.raises(RuntimeError, match="health check failed.*refusing unsafe LocalRunner fallback"):
+    with pytest.raises(RuntimeError) as exc:
         run(sovereign.establish(rsettings(tmp_path, runner="auto")))
+    assert "health check failed" in str(exc.value)
+    assert "refusing unsafe LocalRunner fallback" in str(exc.value)
 
 
 def test_establish_local_requires_explicit_selection(tmp_path, monkeypatch):

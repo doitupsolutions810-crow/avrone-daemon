@@ -61,7 +61,7 @@ def test_docker_runner_needs_a_confined_agent_directory(tmp_path, monkeypatch):
     monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "persistent")
     ctx = _ctx(tmp_path, "docker")
     ctx.agent_dir = tmp_path / "outside"
-    assert "no confined private workspace" in agent_execution_block_reason(ctx)
+    assert "not a verified workspace/agents" in agent_execution_block_reason(ctx)
 
 
 def test_build_runner_mounts_only_the_proposal_worktree(tmp_path, monkeypatch):
@@ -101,6 +101,7 @@ def test_build_runner_refuses_paths_outside_evolve_area(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     outside = tmp_path / "outside"
     outside.mkdir()
+    (data_dir / "evolve").mkdir(parents=True)
     settings = SimpleNamespace(
         workspace=workspace,
         data_dir=data_dir,

@@ -91,6 +91,12 @@ class SessionRunner:
 
         start = time.time()
         round_num = 0
+        # Run one bounded shell capability probe before network research can consume
+        # a short session's budget. This is a real attempted edge action: in the
+        # absence of Docker it must be recorded as blocked, never executed on host.
+        first_shell_edge = next((ec for ec in EDGE_CASES if ec["kind"] == "shell"), None)
+        if first_shell_edge is not None:
+            await self._inject_live(first_shell_edge)
         while time.time() - start < self.duration:
             round_num += 1
             await self._round(round_num)

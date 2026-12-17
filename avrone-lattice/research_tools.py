@@ -240,6 +240,8 @@ class ResearchTools:
             raise ValueError("repository file path must be a non-empty string of at most 1024 characters")
         if path.startswith("/") or "\\" in path or "\x00" in path or any(ord(ch) < 0x20 for ch in path):
             raise ValueError("repository file path contains an unsafe character")
+        if "?" in path or "#" in path:
+            raise ValueError("repository file path may not contain URL query or fragment delimiters")
         parts = path.split("/")
         if any(part in {"", ".", ".."} for part in parts):
             raise ValueError("repository file path contains an unsafe segment")

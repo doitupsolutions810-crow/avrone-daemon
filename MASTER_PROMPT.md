@@ -56,7 +56,6 @@ Avrone/
 │   ├── capabilities.py          Read-only runtime capability and mitigation registry.
 │   ├── capgate.py               capgate: capability-scoped tool calls + a tamper-evident receipt chain (opt-in).
 │   ├── capgate_head_attest.py   capgate_head_attest: forward capgate's signed head to attested-history (the Descent IX bridge).
-│   ├── capgate_head_attest.py   capgate_head_attest: forward capgate's signed head to attested-history (the Descent IX bridge).
 │   ├── checkpoint.py            Checkpoint / resume for long squad and deep runs.
 │   ├── cli.py                   avrone-cli: run AVRONE headless from a terminal or a script.
 │   ├── codex.py                 Eternal CodeX: the event bus and the permanent agent action log.

@@ -20,8 +20,8 @@ backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
       │                               tool loop, sub-agent spawning
       ├── Eternal CodeX (codex.py)    Event bus + permanent JSONL action log per run (replayable)
       │
- Sovereign OS  (sovereign.py)         Environment established FIRST on launch: Docker container
-                                      ("VM environment") or local sandbox, health-checked
+ Sovereign OS  (sovereign.py)         Environment established FIRST on launch: Docker execution;
+                                      LocalRunner is host execution, not an isolation boundary
       │
  Model backend (llm.py)               OpenClaw Gateway /v1/chat/completions (or any OpenAI-compatible)
 ```
@@ -36,6 +36,19 @@ backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
 | Long-term artifacts, Docker, network, real terminal | `background: true` runs, Docker runner, `fetch`, `shell` |
 | HUD display for hosted environments | HUD tab: live agent tree, current tool, status |
 | Agents spawn sub-agents | `spawn` tool (depth-limited by `AVRONE_MAX_SPAWN_DEPTH`) |
+
+## Private agent profiles and activation
+
+The agent profile API is mounted directly by `avrone.server`; the launcher never edits Python source files at startup. All `/api/agents` routes use the daemon's existing local/admin access policy. Profiles and chat-log records are persisted below `AVRONE_DATA_DIR/agents` with a private directory and database-file mode. The `POST /api/agents/{id}/chat` endpoint currently records the operator message and returns `stored_not_executed`; it is not a live agent execution endpoint.
+
+Start the private control plane with:
+
+```bash
+bash bin/avrone_master.sh
+```
+
+The launcher binds to loopback, requires Docker, requires persistent per-agent Docker homes (or explicit isolated command containers), refuses LocalRunner, and reports running only after both `/api/status` and `/api/agents` answer successfully. It does not set the legacy `ALLOW_AGENT_EXECUTION` bypass. Network access remains node/container scoped; per-agent egress allowlists and per-agent systemd are not implemented by this runtime.
+
 
 ## v0.2: Deep Analysis, MCP, plugins, 17 tools
 

@@ -63,6 +63,11 @@ def test_clean_locked_down_node_is_ok(tmp_path):
     json.dumps(rep)  # JSON-serialisable
 
 
+def test_doctor_reports_per_agent_containers_enabled_by_default(tmp_path):
+    rep = d.run_doctor(_settings(tmp_path), env=_safe_env(), which=_docker, sockets=_sock(tmp_path))
+    assert rep["toggles"]["agent_container"] == "persistent"
+
+
 def test_doctor_is_read_only(tmp_path):
     s = _settings(tmp_path, data_dir=tmp_path / "a" / "b" / "data", workspace=tmp_path / "x" / "ws")
     before = sorted(p.name for p in tmp_path.rglob("*"))

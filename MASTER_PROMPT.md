@@ -45,6 +45,7 @@ Avrone/
 ├── avrone/                 # the package
 │   ├── __init__.py              AVRONE: a self-hosted, multi-agent chat and search system.
 │   ├── agentcontainer.py        Persistent, per-agent containers ("agent homes") for the Docker runner.
+│   ├── agentexec.py             Enforce the execution boundary for commands initiated by agents.
 │   ├── agentfs.py               Per-agent persistent filesystem workspaces.
 │   ├── agentfs_tools.py         Agent file tools confined to the agent's OWN persistent dir (workspace/agents/<id>/).
 │   ├── agentkit.py              Agent kit (v0.8): richer tooling plus better handling of tasks, resources and skills.
@@ -114,7 +115,7 @@ Avrone/
 │   ├── trial_receiver.py        Durable, idempotent receiver for authenticated AVRONE trial envelopes.
 │   ├── trinity.py               Trinity Core: the daemon kernel that orchestrates agents.
 ├── skills/                 # 33 agent skills, one SKILL.md each
-├── tests/                  # 446 test files, offline by default
+├── tests/                  # 447 test files, offline by default
 ├── tools/
 │   ├── agent_robust_fuzz.py
 │   ├── make_master_prompt.py

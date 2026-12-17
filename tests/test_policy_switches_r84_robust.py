@@ -95,7 +95,7 @@ def test_lessons(raw, on, monkeypatch):
 
 
 @pytest.mark.parametrize("raw,want", [('"persistent"', "persistent"), (" PERSISTENT\n", "persistent"),
-                                      ("", "off"), ("'on'", "off"), ("persistentx", "off")])
+                                      ("", "persistent"), ("off", "off"), ("'on'", "off"), ("persistentx", "off")])
 def test_container_mode(raw, want, monkeypatch):
     monkeypatch.setenv("AVRONE_AGENT_CONTAINER", raw)
     assert agentcontainer.container_mode() == want

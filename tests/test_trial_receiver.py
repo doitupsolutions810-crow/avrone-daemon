@@ -543,3 +543,21 @@ def test_enable_wal_does_not_retry_non_lock_operational_errors(monkeypatch):
 
     assert connection.calls == 1
     assert delays == []
+
+
+
+def test_initialization_lock_refuses_symlink(tmp_path):
+    import stat
+
+    parent = tmp_path / "private"
+    parent.mkdir(mode=0o700)
+    path = parent / "trials.sqlite3"
+    outside = tmp_path / "outside.txt"
+    outside.write_text("must remain unchanged", encoding="utf-8")
+    lock_path = TrialStore._initialization_lock_path(path)
+    lock_path.symlink_to(outside)
+    with pytest.raises(TrialStoreError, match="initialization lock"):
+        TrialStore(path)
+    assert outside.read_text(encoding="utf-8") == "must remain unchanged"
+    assert not path.exists()
+    assert stat.S_ISLNK(lock_path.lstat().st_mode)

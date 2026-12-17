@@ -422,3 +422,83 @@ def test_research_edge_is_blocked_without_matching_grant(tmp_path):
         assert runner.edge_results[-1]["required_tool"] == "scrape_url"
 
     asyncio.run(run())
+
+
+
+def test_research_scrape_rejects_private_targets_before_transport(monkeypatch):
+    rt = ResearchTools()
+    calls = []
+
+    def never_request(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("private destination must be rejected before transport")
+
+    monkeypatch.setattr(rt, "_request_public_once", never_request)
+    for url in (
+        "http://127.0.0.1:8080/admin",
+        "http://10.0.0.5/private",
+        "http://[::1]/",
+        "http://169.254.169.254/latest/meta-data",
+        "http://service.local/",
+        "file:///etc/passwd",
+    ):
+        result = rt.scrape_url(url)
+        assert "error" in result
+    assert calls == []
+    assert rt.audit()["blocked_count"] >= 1
+
+
+def test_research_redirect_is_revalidated_before_second_connection(monkeypatch):
+    rt = ResearchTools()
+    calls = []
+
+    def resolve(host, port):
+        if host == "example.com":
+            return ["93.184.216.34"]
+        raise ValueError("destination resolves to private address")
+
+    def request_once(scheme, host, port, target, host_header, address, headers):
+        calls.append((host, address))
+        return 302, {"location": "http://127.0.0.1/admin"}, b""
+
+    monkeypatch.setattr(rt, "_resolve_public_ips", resolve)
+    monkeypatch.setattr(rt, "_request_public_once", request_once)
+    try:
+        rt._get("https://example.com/start")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("redirect to private address must be blocked")
+    assert calls == [("example.com", "93.184.216.34")]
+
+
+def test_research_connection_uses_resolved_public_ip(monkeypatch):
+    rt = ResearchTools()
+    seen = []
+
+    monkeypatch.setattr(rt, "_resolve_public_ips", lambda host, port: ["93.184.216.34"])
+
+    def request_once(scheme, host, port, target, host_header, address, headers):
+        seen.append((host, address, headers.get("Authorization")))
+        return 200, {"content-type": "text/plain"}, b"safe public response"
+
+    monkeypatch.setattr(rt, "_request_public_once", request_once)
+    assert rt._get("https://example.com/read") == "safe public response"
+    assert seen == [("example.com", "93.184.216.34", None)]
+
+
+def test_research_github_token_only_attached_to_exact_api_host(monkeypatch):
+    rt = ResearchTools(github_token="secret-test-token")
+    seen = []
+
+    monkeypatch.setattr(rt, "_resolve_public_ips", lambda host, port: ["93.184.216.34"])
+
+    def request_once(scheme, host, port, target, host_header, address, headers):
+        seen.append((host, headers.get("Authorization")))
+        return 200, {}, b"{}"
+
+    monkeypatch.setattr(rt, "_request_public_once", request_once)
+    rt._get("https://api.github.com/rate_limit")
+    assert seen[-1] == ("api.github.com", "Bearer secret-test-token")
+    rt._get("https://api.github.com.evil.example/rate_limit")
+    assert seen[-1] == ("api.github.com.evil.example", None)

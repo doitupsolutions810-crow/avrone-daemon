@@ -64,6 +64,7 @@ class SessionRunner:
             workdir=self.agent_base,
             executor=self.shell_executor,
             workdir_resolver=self.provisioner.workdir_for_agent,
+            permission_resolver=self.provisioner.tools_for_agent,
         )
         self.research = ResearchTools()
         self.eureka_log: List[Dict] = []

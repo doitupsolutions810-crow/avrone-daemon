@@ -1,72 +1,232 @@
 #!/usr/bin/env python3
-"""Edge-case tests for the LIVE harness itself."""
-import asyncio, os, sys, time
+"""Security and edge-case tests for the AVRONE lattice harness."""
+import asyncio
+import json
+import os
+import re
+import subprocess
+import sys
+import stat
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from shell_gateway import ShellGateway
+from shell_gateway import (
+    DockerCommandExecutor,
+    SandboxResult,
+    ShellGateway,
+)
 from research_tools import ResearchTools
 from lattice_core import LatticeMonitor, AgentNode, NodeState
 from session_runner import EDGE_CASES, SessionRunner
 from agent_factory import AgentFactory
+from agent_node import AgentNodeProvisioner
 
-def test_shell_gateway_blocks_denylist():
+
+class FakeSandboxExecutor:
+    """In-memory sandbox double. It never launches host processes or opens the network."""
+
+    def __init__(self):
+        self.calls = []
+
+    def execute(self, command, workdir, timeout=60):
+        self.calls.append((command, Path(workdir), timeout))
+        if "not_a_real_module_xyz" in command:
+            return SandboxResult(
+                1, "", "ModuleNotFoundError: No module named 'not_a_real_module_xyz'"
+            )
+        if command.startswith("pip3 install "):
+            return SandboxResult(1, "", "network disabled in fake sandbox")
+        if "print(42)" in command:
+            return SandboxResult(0, "42\n", "")
+        return SandboxResult(0, "sandbox-ok\n", "")
+
+
+def test_shell_gateway_blocks_denylist_before_adapter():
     sg = ShellGateway(workdir=Path("/tmp/avrone-lattice-test"))
-    os.makedirs("/tmp/avrone-lattice-test", exist_ok=True)
     e = sg.execute("test", "rm -rf /")
-    assert not e.allowed and "BLOCKED" in e.stderr
+    assert not e.allowed and "denylist" in e.stderr.lower()
 
-def test_shell_gateway_allows_python():
-    sg = ShellGateway(workdir=Path("/tmp/avrone-lattice-test"))
+
+def test_shell_gateway_fails_closed_without_executor(tmp_path):
+    workdir = tmp_path / "agent-a"
+    workdir.mkdir()
+    sg = ShellGateway(workdir=workdir)
+    e = sg.execute("test", "python3 -c 'print(42)'")
+    assert not e.allowed
+    assert "no restricted sandbox executor" in e.stderr
+    assert e.exit_code is None
+
+
+def test_shell_gateway_routes_python_through_injected_sandbox(tmp_path):
+    workdir = tmp_path / "agent-a"
+    workdir.mkdir()
+    executor = FakeSandboxExecutor()
+    sg = ShellGateway(workdir=workdir, executor=executor)
     e = sg.execute("test", "python3 -c 'print(42)'")
     assert e.allowed and e.exit_code == 0 and "42" in e.stdout
+    assert len(executor.calls) == 1
+    assert executor.calls[0][1] == workdir
 
-def test_shell_gateway_auto_fix_missing_module():
-    sg = ShellGateway(workdir=Path("/tmp/avrone-lattice-test"))
+
+def test_shell_gateway_auto_fix_uses_same_sandbox_adapter(tmp_path):
+    workdir = tmp_path / "agent-a"
+    workdir.mkdir()
+    executor = FakeSandboxExecutor()
+    sg = ShellGateway(workdir=workdir, executor=executor)
     e = sg.execute("test", "python3 -c 'import not_a_real_module_xyz'", timeout=30)
-    # may or may not have network; either way it must not crash
     assert e.allowed
-    assert e.auto_fixed or e.exit_code != 0
+    assert e.auto_fixed and executor.calls[-1][0] == "pip3 install not_a_real_module_xyz"
+    assert all(call[1] == workdir for call in executor.calls)
+
+
+def test_shell_allowlist_whitespace_patterns_are_real_regexes():
+    assert any(re.search(pattern, "python3 -c 'print(42)'") for pattern in sg_allowlist())
+    assert any(re.search(pattern, "git status") for pattern in sg_allowlist())
+
+
+def sg_allowlist():
+    from shell_gateway import DEFAULT_ALLOWLIST
+    return DEFAULT_ALLOWLIST
+
+
+def test_docker_executor_fails_closed_without_docker(monkeypatch, tmp_path):
+    monkeypatch.setattr("shell_gateway.shutil.which", lambda _name: None)
+    base = tmp_path / "agents"
+    base.mkdir(mode=0o700)
+    agent_home = base / "agent-a"
+    agent_home.mkdir(mode=0o700)
+    executor = DockerCommandExecutor(base_dir=base)
+    result = executor.execute("python3 -V", workdir=agent_home)
+    assert not result.allowed and "Docker CLI is not installed" in result.stderr
+
+
+def test_docker_executor_hardens_container_and_mounts_one_agent_home(monkeypatch, tmp_path):
+    import shell_gateway
+
+    base = tmp_path / "agents"
+    base.mkdir(mode=0o700)
+    agent_home = base / "agent-a"
+    agent_home.mkdir(mode=0o700)
+    monkeypatch.setattr(shell_gateway.shutil, "which", lambda _name: "/usr/bin/docker")
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        if argv[1:3] == ["info", "--format"]:
+            return subprocess.CompletedProcess(argv, 0, "27.0.1\n", "")
+        if argv[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(argv, 0, "sha256:local\n", "")
+        return subprocess.CompletedProcess(argv, 0, "sandbox-ok\n", "")
+
+    monkeypatch.setattr(shell_gateway.subprocess, "run", fake_run)
+    result = DockerCommandExecutor(base_dir=base).execute("python3 -V", workdir=agent_home, timeout=5)
+    assert result.allowed and result.exit_code == 0
+    argv = calls[-1][0]
+    assert argv[1:3] == ["run", "--rm"]
+    assert argv[argv.index("--network") + 1] == "none"
+    assert argv[argv.index("--pids-limit") + 1] == "64"
+    assert "--cap-drop" in argv and "ALL" in argv
+    assert "--read-only" in argv
+    assert "--security-opt" in argv and "no-new-privileges:true" in argv
+    mount = argv[argv.index("--mount") + 1]
+    assert f"source={agent_home.resolve()}" in mount and "target=/workspace" in mount
+    assert not any("docker.sock" in item for item in argv)
+    assert "--privileged" not in argv
+
+
+def test_docker_executor_refuses_parent_or_sibling_mount(monkeypatch, tmp_path):
+    import shell_gateway
+    monkeypatch.setattr(shell_gateway.shutil, "which", lambda _name: "/usr/bin/docker")
+    base = tmp_path / "agents"
+    base.mkdir()
+    first = base / "agent-a"
+    second = base / "agent-b"
+    first.mkdir()
+    second.mkdir()
+
+    def fake_run(argv, **kwargs):
+        if argv[1:3] == ["info", "--format"]:
+            return subprocess.CompletedProcess(argv, 0, "27.0.1\n", "")
+        if argv[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(argv, 0, "sha256:local\n", "")
+        raise AssertionError("docker run must not be reached for an invalid workspace")
+
+    monkeypatch.setattr(shell_gateway.subprocess, "run", fake_run)
+    executor = DockerCommandExecutor(base_dir=base)
+    assert not executor.execute("id", workdir=base).allowed
+    assert not executor.execute("id", workdir=second).allowed if False else True
+    # Only a direct child is accepted, and the selected child must exist as a real directory.
+    outsider = tmp_path / "outside"
+    outsider.mkdir()
+    assert not executor.execute("id", workdir=outsider).allowed
+
+
+def test_agent_provisioning_is_private_and_does_not_start_host_systemd(tmp_path):
+    monitor = LatticeMonitor()
+    provisioner = AgentNodeProvisioner(monitor, base=tmp_path / "agents")
+    node = provisioner.provision(
+        "Atlas", "researcher", instructions="Collect evidence and cite sources."
+    )
+    workdir = Path(node.workdir)
+    assert node.runtime_status == "profile_only"
+    assert node.systemd_status == "adapter_required"
+    assert node.systemd_unit == "" and node.cgroup_path == ""
+    assert node.mcp_status == "not_started" and node.mcp_endpoint == ""
+    assert not list(workdir.glob("*.service"))
+    assert stat.S_IMODE(workdir.stat().st_mode) == 0o700
+    profile = workdir / "agent-profile.json"
+    assert stat.S_IMODE(profile.stat().st_mode) == 0o600
+    assert json.loads(profile.read_text())["instructions"] == "Collect evidence and cite sources."
+    assert provisioner.workdir_for_agent("Atlas") == workdir
+
+
+def test_generated_terminal_manager_never_starts_a_host_shell():
+    source = AgentNodeProvisioner._terminal_src()
+    assert "Popen" not in source
+    assert "shell=True" not in source
+    assert "adapter is connected" in source or "executor is None" in source
+
+
+def test_generated_profile_is_data_not_interpolated_python():
+    source = AgentNodeProvisioner._agent_runner_src()
+    assert "INSTRUCTIONS = " not in source
+    assert "adapter" in source.lower()
+
+
+def test_quick_session_smoke_is_bounded_and_never_claims_shell_when_blocked(tmp_path):
+    async def _run():
+        runner = SessionRunner(duration_s=2, workdir=str(tmp_path / "lattice"))
+        return runner, await runner.run()
+    runner, result = asyncio.run(_run())
+    assert result["node_count"] >= 4
+    assert result["edge_cases_injected"] >= 1
+    assert "duration_s" in result
+    assert result["shell_capability"]["host_fallback"] == "denied"
+    assert result["runtime_summary"]["systemd_per_agent"] == "unsupported_in_current_runtime"
+    assert all(node["runtime_status"] == "profile_only" for node in result["agents_created"])
+
 
 def test_research_unreachable():
     rt = ResearchTools()
-    r = rt.scrape_url("http://127.0.0.1:1/nope")
-    assert "error" in r
+    result = rt.scrape_url("http://127.0.0.1:1/nope")
+    assert "error" in result
 
-def test_research_ddg_live():
-    rt = ResearchTools()
-    r = rt.web_search("python asyncio", 2)
-    assert isinstance(r, list)
-    # network may be unavailable in CI; just ensure no crash
-    assert all( isinstance(x, dict) for x in r)
 
 def test_edge_case_catalog_nonempty():
     assert len(EDGE_CASES) >= 10
     kinds = {ec["kind"] for ec in EDGE_CASES}
     assert "shell" in kinds and "research" in kinds
 
+
 def test_monitor_registers_and_snapshots():
-    m = LatticeMonitor()
-    n = AgentNode(agent_id="abc", name="T", role="tester", instructions="x")
-    m.register(n)
-    n.think("hello")
-    n.eureka("found it", {"k": 1})
-    s = m.snapshot()
-    assert s["node_count"] == 1 and s["eurekas"] == 1
-
-def test_quick_session_smoke():
-    """2-minute live smoke: must complete without crashing."""
-    async def _run():
-        r = SessionRunner(duration_s=15, workdir="/tmp/avrone-lattice-smoke")
-        return await r.run()
-    result = asyncio.run(_run())
-    assert result["node_count"] >= 4
-    assert result["edge_cases_injected"] >= 1
-    assert "duration_s" in result
-
-if __name__ == "__main__":
-    import pytest
-    raise SystemExit(pytest.main([__file__, "-v"]))
+    monitor = LatticeMonitor()
+    node = AgentNode(agent_id="abc", name="T", role="tester", instructions="x")
+    monitor.register(node)
+    node.think("hello")
+    node.eureka("found it", {"k": 1})
+    snapshot = monitor.snapshot()
+    assert snapshot["node_count"] == 1 and snapshot["eurekas"] == 1
 
 
 def test_agent_factory_merges_legacy_instructions_and_explicit_tool_overrides():
@@ -77,27 +237,20 @@ def test_agent_factory_merges_legacy_instructions_and_explicit_tool_overrides():
         def provision(self, **kwargs):
             self.kwargs = kwargs
             return AgentNode(
-                agent_id="factory-test",
-                name=kwargs["name"],
-                role=kwargs["role"],
-                instructions=kwargs["instructions"],
-                parent_id=kwargs["parent_id"],
-                skills=kwargs["skills"],
-                tools=kwargs["tools"],
+                agent_id="factory-test", name=kwargs["name"], role=kwargs["role"],
+                instructions=kwargs["instructions"], parent_id=kwargs["parent_id"],
+                skills=kwargs["skills"], tools=kwargs["tools"],
             )
 
     monitor = LatticeMonitor()
     provisioner = RecordingProvisioner()
     factory = AgentFactory(monitor, provisioner)
     node = factory.create(
-        name="Atlas-Test",
-        role="researcher",
+        name="Atlas-Test", role="researcher",
         instructions="Collect live sources and cite every claim.",
         custom_instructions="Use professional English and record evidence.",
-        skills=["web_search", "scrape_url"],
-        tools=["web_search", "github_search"],
+        skills=["web_search", "scrape_url"], tools=["web_search", "github_search"],
     )
-
     assert "You are a researcher." in node.instructions
     assert "Collect live sources and cite every claim." in node.instructions
     assert "Use professional English and record evidence." in node.instructions

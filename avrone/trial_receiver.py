@@ -888,6 +888,12 @@ class TrialStore:
                 os.close(fd)
 
     def _initialize(self) -> None:
+        # Secure/exclusively create the database inode before provisioning the
+        # lock file. This preserves the database's own O_NOFOLLOW/fchmod failure
+        # semantics and ensures SQLite cannot open an ambient-permission file.
+        # Competing fresh creators are already serialized by O_EXCL; the
+        # cross-process lock then serializes WAL/schema initialization.
+        self._create_private_database_once()
         with self._initialization_lock():
             self._initialize_under_lock()
 

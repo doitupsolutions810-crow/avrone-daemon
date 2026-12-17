@@ -26,8 +26,9 @@ from agent_node import AgentNodeProvisioner
 class FakeSandboxExecutor:
     """In-memory sandbox double. It never launches host processes or opens the network."""
 
-    def __init__(self):
+    def __init__(self, install_success=False):
         self.calls = []
+        self.install_success = install_success
 
     def execute(self, command, workdir, timeout=60):
         self.calls.append((command, Path(workdir), timeout))
@@ -36,6 +37,8 @@ class FakeSandboxExecutor:
                 1, "", "ModuleNotFoundError: No module named 'not_a_real_module_xyz'"
             )
         if command.startswith("pip3 install "):
+            if self.install_success:
+                return SandboxResult(0, "package installed in sandbox\n", "")
             return SandboxResult(1, "", "network disabled in fake sandbox")
         if "print(42)" in command:
             return SandboxResult(0, "42\n", "")
@@ -69,15 +72,29 @@ def test_shell_gateway_routes_python_through_injected_sandbox(tmp_path):
     assert executor.calls[0][1] == workdir
 
 
-def test_shell_gateway_auto_fix_uses_same_sandbox_adapter(tmp_path):
+def test_shell_gateway_auto_fix_uses_same_sandbox_adapter_and_requires_success(tmp_path):
     workdir = tmp_path / "agent-a"
     workdir.mkdir()
-    executor = FakeSandboxExecutor()
+    executor = FakeSandboxExecutor(install_success=True)
     sg = ShellGateway(workdir=workdir, executor=executor)
     e = sg.execute("test", "python3 -c 'import not_a_real_module_xyz'", timeout=30)
-    assert e.allowed
-    assert e.auto_fixed and executor.calls[-1][0] == "pip3 install not_a_real_module_xyz"
+    assert e.allowed and e.exit_code == 0
+    assert e.fix_attempted == "pip3 install not_a_real_module_xyz"
+    assert e.auto_fixed and e.fix_applied == e.fix_attempted
     assert all(call[1] == workdir for call in executor.calls)
+
+
+def test_shell_gateway_failed_auto_fix_is_not_counted_as_applied(tmp_path):
+    workdir = tmp_path / "agent-a"
+    workdir.mkdir()
+    executor = FakeSandboxExecutor(install_success=False)
+    sg = ShellGateway(workdir=workdir, executor=executor)
+    e = sg.execute("test", "python3 -c 'import not_a_real_module_xyz'", timeout=30)
+    assert e.allowed and e.exit_code == 1
+    assert e.fix_attempted == "pip3 install not_a_real_module_xyz"
+    assert e.auto_fixed is False
+    assert e.fix_applied == ""
+    assert "AUTO-FIX FAILED" in e.stderr
 
 
 def test_shell_allowlist_whitespace_patterns_are_real_regexes():

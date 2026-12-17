@@ -6,9 +6,11 @@ first write. Keep every process's stdout, stderr and return code on failure.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -107,6 +109,12 @@ def run_workers(tmp_path, *, seed: int, warm: bool):
                 proc.communicate()
 
     final = TrialStore(path)
+    init_lock = TrialStore._initialization_lock_path(path)
+    lock_info = init_lock.lstat()
+    assert stat.S_ISREG(lock_info.st_mode) and lock_info.st_nlink == 1
+    assert stat.S_IMODE(lock_info.st_mode) == 0o600
+    expected_name = ".avrone-trial-init-" + hashlib.sha256(os.fsencode(path.name)).hexdigest() + ".lock"
+    assert init_lock.name == expected_name
     assert final.pool_snapshot()["runs"] == 4
     assert len(final.receipt_records()) == 4
     assert final.quarantine_records() == []

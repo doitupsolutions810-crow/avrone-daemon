@@ -37,6 +37,16 @@ backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
 | HUD display for hosted environments | HUD tab: live agent tree, current tool, status |
 | Agents spawn sub-agents | `spawn` tool (depth-limited by `AVRONE_MAX_SPAWN_DEPTH`) |
 
+## Agent Studio: named agents, memory, chat history and voice
+
+The compact Agent Studio UI uses five tabs: **Chat**, **Agents**, **Memory**, **History** and **Research**. Create named agents from the built-in base sets (researcher, analyst, builder, reviewer, tutor, synthesizer), then tune their instructions without granting them extra tools or permissions.
+
+- Agent profiles and chat threads are stored in `data_dir/agent_profiles.sqlite3`. Archiving a profile or thread hides it from active lists but preserves the underlying transcript and memory.
+- Each profile has a stable ID, used as its own namespace in Avrone's existing durable `MemoryStore`. Agent memory is installation-local and is not a substitute for multi-user authentication or tenant isolation.
+- `POST /api/chat` accepts `mode: "agent"`, `agent_profile_id`, and an optional `thread_id`. The profile runs through the existing Trinity worker path; related lessons from the learning bridge are added to its context.
+- Profile, thread, memory and research routes are local-only by the existing `require_local` access policy. Do not expose this single-installation workspace to untrusted users without adding account authentication and tenant scoping.
+- Browser voice uses Web Speech APIs when supported. Optional ElevenLabs speech output is server-side and requires `ELEVENLABS_API_KEY` plus `AVRONE_ELEVENLABS_VOICE_ID`; optionally set `AVRONE_ELEVENLABS_MODEL`. Keep those values in the deployment secret store, never in source control. Voice input remains browser-managed.
+- Live discovery notices are shown while the workspace is open and connected to `/ws/events`. Durable lessons can inform later runs when `AVRONE_LESSONS` is enabled; browser notifications require explicit opt-in.
 ## v0.2: Deep Analysis, MCP, plugins, 17 tools
 
 **Deep Analysis (second wave).** Give AVRONE a question plus an answer that

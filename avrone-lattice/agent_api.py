@@ -192,8 +192,8 @@ def agent_eurekas(name: str, last: int = Query(default=20, ge=1, le=50)):
         evidence = item.get("evidence", {}) if isinstance(item, dict) else {}
         discovery = str(item.get("discovery", ""))[:500]
         discovery = re.sub(
-            r"bearer\\s+[A-Za-z0-9._~+/-]{8,}|"
-            r"(?:api[_-]?key|token|secret|password)\\s*[:=]\\s*[^\\s,;]+",
+            r"bearer\s+[A-Za-z0-9._~+/-]{8,}|"
+            r"(?:api[_-]?key|token|secret|password)\s*[:=]\s*[^\s,;]+",
             "[REDACTED]",
             discovery,
             flags=re.IGNORECASE,

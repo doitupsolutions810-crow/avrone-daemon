@@ -362,3 +362,63 @@ def test_shell_gateway_fails_closed_without_per_agent_shell_grant(tmp_path):
     assert not result.allowed
     assert "no delegated shell_exec" in result.stderr
     assert executor.calls == []
+
+
+
+def test_research_act_does_not_call_ungranted_adapters(tmp_path):
+    class RecordingResearch:
+        def __init__(self):
+            self.calls = []
+
+        def web_search(self, query, limit):
+            self.calls.append(("web_search", query))
+            return [{"url": "https://example.com", "title": "Example"}]
+
+        def github_search(self, query, kind, per_page):
+            self.calls.append(("github_search", query))
+            return [{"html_url": "https://github.com/example/repo", "full_name": "example/repo"}]
+
+        def scrape_url(self, url, max_chars):
+            self.calls.append(("scrape_url", url))
+            return {"url": url, "content": "excerpt"}
+
+    async def run():
+        runner = SessionRunner(duration_s=1, workdir=str(tmp_path / "lattice"))
+        recorder = RecordingResearch()
+        runner.research = recorder
+
+        read_only = runner.factory.create(name="ReadOnly", role="researcher", tools=["read_file"])
+        await runner._research_act_live(read_only)
+        assert recorder.calls == []
+
+        web_only = runner.factory.create(name="WebOnly", role="researcher", tools=["web_search"])
+        await runner._research_act_live(web_only)
+        assert [call[0] for call in recorder.calls] == ["web_search"]
+
+        github_only = runner.factory.create(name="GitHubOnly", role="reviewer", tools=["github_search"])
+        await runner._research_act_live(github_only)
+        assert [call[0] for call in recorder.calls] == ["web_search", "github_search"]
+
+    asyncio.run(run())
+
+
+def test_research_edge_is_blocked_without_matching_grant(tmp_path):
+    class RecordingResearch:
+        def __init__(self):
+            self.calls = []
+
+        def scrape_url(self, url):
+            self.calls.append(url)
+            return {"url": url, "error": "should not be called"}
+
+    async def run():
+        runner = SessionRunner(duration_s=1, workdir=str(tmp_path / "lattice"))
+        runner.research = RecordingResearch()
+        runner.factory.create(name="NoScrape", role="analyst", tools=["read_file"])
+        edge = next(item for item in EDGE_CASES if item["id"] == "unreachable_scrape")
+        await runner._inject_live(edge)
+        assert runner.research.calls == []
+        assert runner.edge_results[-1]["status"] == "blocked"
+        assert runner.edge_results[-1]["required_tool"] == "scrape_url"
+
+    asyncio.run(run())

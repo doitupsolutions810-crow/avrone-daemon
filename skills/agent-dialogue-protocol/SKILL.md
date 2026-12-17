@@ -9,14 +9,14 @@ Use this skill when coordinating work with another agent in the same run.
 
 1. Discover peers with `agent_peers`. Address a peer by its exact live name; do not guess names or message agents from another run.
 2. Choose the narrowest message type:
-   - `handoff`: delegate a bounded task and define the expected deliverable.
-   - `evidence_request`: ask for a source, test output, reproduction or artifact hash.
-   - `review_request`: ask for an independent critique of a patch, claim or test.
-   - `finding`: report a verified observation with evidence.
-   - `proposal`: suggest a concrete change and state its trade-offs.
-   - `question`: ask one focused question.
-   - `status`: report progress, a blocker or a next gate.
-   - `acknowledgement`: confirm receipt and ownership.
+   - **handoff**: delegate a bounded task and define the expected deliverable.
+   - **evidence_request**: ask for a source, test output, reproduction or artifact hash.
+   - **review_request**: ask for an independent critique of a patch, claim or test.
+   - **finding**: report a verified observation with evidence.
+   - **proposal**: suggest a concrete change and state its trade-offs.
+   - **question**: ask one focused question.
+   - **status**: report progress, a blocker or a next gate.
+   - **acknowledgement**: confirm receipt and ownership.
 3. Send messages with `agent_message`. Keep each message under 2,000 characters, professional and specific. Include the task, relevant file or artifact, expected response and any verification requirement.
 4. A handoff is not complete merely because it was queued. Check the run's dialogue events for `agent.message_received`; a message can be dropped if its recipient finishes before reading it.
 5. Respond to a handoff with an acknowledgement, then return the result as a finding or proposal. Attach reproducible evidence: file path, commit SHA, test name/result, source URL or artifact digest.

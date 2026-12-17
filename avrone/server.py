@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__
+from . import __version__, agent_endpoints
 from .bootstrap import build_core, run_cleanups
 from .config import settings
 from .trinity import TrinityCore, clamp_deep_rounds
@@ -46,6 +46,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="AVRONE", version=__version__, lifespan=lifespan)
+app.include_router(agent_endpoints.router)
 
 
 from fastapi.exceptions import RequestValidationError as _RequestValidationError  # noqa: E402

@@ -521,6 +521,10 @@ async def t_shell(ctx: "AgentContext", args: dict[str, Any]) -> str:
     cmd = "" if cmd is None else str(cmd)
     if not cmd.strip():
         return "ERROR: shell needs a non-empty 'cmd'"
+    from .agentexec import agent_execution_block_reason
+    blocked = agent_execution_block_reason(ctx)
+    if blocked:
+        return blocked
     res = await run_for_agent(ctx, cmd)
     if _INSTALL_RE.search(cmd):  # self-change: record it in the resource ledger
         try:

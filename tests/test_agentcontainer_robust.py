@@ -275,3 +275,9 @@ def test_idle_after_odd_values(ws):
             assert p.idle_after == C.idle_secs()
         else:
             assert p.idle_after == ok
+
+
+def test_settings_default_direct_agent_egress_off(monkeypatch):
+    monkeypatch.delenv("AVRONE_AGENT_ALLOW_NETWORK", raising=False)
+    from avrone.config import Settings
+    assert Settings().agent_allow_network is False

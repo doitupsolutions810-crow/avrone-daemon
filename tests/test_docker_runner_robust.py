@@ -320,3 +320,20 @@ def test_exit_125_label():
     t = CommandResult("docker run x", 125, "", "docker: Error response from daemon: pull access denied.").text()
     assert "[exit 125 = docker failed before the command ran]" in t
     assert "[exit 125]" in CommandResult("myprog", 125, "", "custom failure").text()
+
+
+def test_agent_container_egress_is_independent_from_server_side_network(tmp_path, monkeypatch):
+    from avrone import agentfs
+
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "persistent")
+    monkeypatch.delenv("AVRONE_AGENT_DOCKER_ISOLATE", raising=False)
+    s = _settings(tmp_path, allow_network=True, agent_allow_network=False)
+    r = DockerRunner(s)
+    home = agentfs.agent_dir(s.workspace, "isolated-net")
+    blocked = r._pool().run_argv(home)
+    assert "--network" in blocked and "none" in blocked
+    assert s.allow_network is True  # server-side web search/scraping remains available
+
+    s.agent_allow_network = True
+    allowed = DockerRunner(s)._pool().run_argv(home)
+    assert "--network" not in allowed

@@ -1,4 +1,7 @@
 """Persistent named-agent profiles, thread logs and hostile-input boundaries."""
+import os
+import sqlite3
+import stat
 import threading
 
 import pytest
@@ -115,3 +118,47 @@ def test_active_profile_limit_can_be_exercised_without_100_database_writes(store
     store.create_profile("One")
     with pytest.raises(ProfileError, match="limit reached"):
         store.create_profile("Two")
+
+
+
+def test_profile_database_and_wal_sidecars_are_private(tmp_path):
+    root = tmp_path / "private-data"
+    store = AgentProfileStore(root)
+    store.create_profile("Private Researcher")
+
+    assert stat.S_IMODE(root.stat().st_mode) == 0o700
+    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+    lock_path = root / ".agent_profiles.init.lock"
+    assert stat.S_IMODE(lock_path.stat().st_mode) == 0o600
+
+    holder = sqlite3.connect(store.path)
+    try:
+        assert holder.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+        store.create_profile("Second Profile")
+        sidecars = [
+            Path(str(store.path) + suffix)
+            for suffix in ("-wal", "-shm", "-journal")
+        ]
+        present = [path for path in sidecars if path.exists()]
+        assert present
+        assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in present)
+    finally:
+        holder.close()
+
+
+def test_profile_database_rejects_symlink_and_hardlink(tmp_path):
+    symlink_root = tmp_path / "symlink-data"
+    symlink_root.mkdir()
+    outside = tmp_path / "outside.sqlite3"
+    outside.write_bytes(b"not a profile database")
+    os.symlink(outside, symlink_root / "agent_profiles.sqlite3")
+    with pytest.raises(ProfileError):
+        AgentProfileStore(symlink_root)
+
+    hardlink_root = tmp_path / "hardlink-data"
+    hardlink_root.mkdir()
+    original = hardlink_root / "agent_profiles.sqlite3"
+    original.write_bytes(b"not a profile database")
+    os.link(original, hardlink_root / "second-link.sqlite3")
+    with pytest.raises(ProfileError):
+        AgentProfileStore(hardlink_root)

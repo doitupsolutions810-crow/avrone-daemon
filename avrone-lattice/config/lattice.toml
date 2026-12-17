@@ -11,8 +11,24 @@ default_tasks_max = 64
 
 [shell_gateway]
 enabled = true
+executor = "docker"
+image = "python:3.12-slim"
+network = "none"
+auto_pull_image = false
+host_fallback = false
 enable_auto_fix = true
+cpu_limit = "0.5"
+memory_limit = "512m"
+pids_limit = 64
 audit_log = "/tmp/avrone-lattice/shell_audit.log"
+
+[agent_runtime]
+orchestration = "in_process"
+per_agent_workspace = true
+systemd_per_agent = "adapter_required"
+mcp_per_agent = "adapter_required"
+network_egress = "disabled_by_default"
+
 
 [research]
 github_token = "${AVRONE_GH_TOKEN}"

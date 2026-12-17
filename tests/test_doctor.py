@@ -414,3 +414,18 @@ def test_doctor_reports_host_shell_only_after_explicit_override(tmp_path):
     )
     assert rep["toggles"]["host_shell"] == "on"
     assert rep["toggles"]["agent_host_execution"] == "allow"
+
+
+def test_doctor_separates_research_network_from_agent_container_egress(tmp_path):
+    s = _settings(tmp_path, allow_network=True, agent_allow_network=False)
+    rep = d.run_doctor(s, env=_safe_env(), which=_docker, sockets=_sock(tmp_path))
+    toggles = rep["toggles"]
+    assert toggles["network"] == "on"
+    assert toggles["agent_network"] == "off"
+    assert "security.agent_network" not in _by_name(rep)
+
+    s.agent_allow_network = True
+    rep = d.run_doctor(s, env=_safe_env(), which=_docker, sockets=_sock(tmp_path))
+    assert rep["toggles"]["network"] == "on"
+    assert rep["toggles"]["agent_network"] == "on"
+    assert _by_name(rep)["security.agent_network"][0]["status"] == "warn"

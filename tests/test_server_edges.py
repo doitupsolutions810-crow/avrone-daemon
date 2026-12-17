@@ -284,7 +284,8 @@ def run(coro):
 def tctx(tmp_path, **settings):
     s = SimpleNamespace(agents_can_shell=True, allow_network=True, max_spawn_depth=2, **settings)
     from avrone.sovereign import CommandResult
-    runner = SimpleNamespace(workspace=tmp_path, run=AsyncMock(return_value=CommandResult("c", 0, "out", "")))
+    runner = SimpleNamespace(kind="local", workspace=tmp_path,
+                             run=AsyncMock(return_value=CommandResult("c", 0, "out", "")))
     core = SimpleNamespace(settings=s, runner=runner, run_agent=AsyncMock(return_value="sub done"))
     return SimpleNamespace(core=core, depth=0, run_id="r", name="Lead-1")
 

@@ -250,9 +250,8 @@ class AgentProfileStore:
                     );
                     CREATE INDEX IF NOT EXISTS agent_messages_thread_id
                         ON agent_messages(thread_id, id);
-                """)
-                conn.commit()
-                self._secure_sidecars()
+                    """)
+                    conn.commit()
                 self._initialized = True
             finally:
                 try:

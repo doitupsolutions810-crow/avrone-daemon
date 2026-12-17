@@ -36,7 +36,7 @@ def capability_snapshot(core: Any, env: Mapping[str, str] | None = None) -> dict
     network_enabled = bool(getattr(settings, "allow_network", False))
     agent_fs = parse_bool(env.get("AVRONE_AGENT_FS"), True)
     docker_isolate = parse_bool(env.get("AVRONE_AGENT_DOCKER_ISOLATE"), False)
-    agent_container = switch_word(env.get("AVRONE_AGENT_CONTAINER"), "off") == "persistent"
+    agent_container = switch_word(env.get("AVRONE_AGENT_CONTAINER"), "persistent") == "persistent"
     per_agent_isolation = runner_kind == "docker" and (docker_isolate or agent_container)
 
     try:
@@ -140,7 +140,7 @@ def capability_snapshot(core: Any, env: Mapping[str, str] | None = None) -> dict
                 "Docker is active, but dedicated per-agent containers are not enabled."
                 if runner_kind == "docker" else "Per-agent Docker containers require an active Docker runner."
             ),
-            "Enable AVRONE_AGENT_CONTAINER=persistent or AVRONE_AGENT_DOCKER_ISOLATE=1 and verify resource limits and container cleanup.",
+            "The persistent per-agent mode is the default; set AVRONE_AGENT_CONTAINER=off only for an explicitly approved legacy shared-container deployment. Verify resource limits and first-use container cleanup.",
             "Each agent's execution mounts only its own home, uses enforced CPU/memory/PID quotas, and cannot access sibling homes.",
             {"persistent_mode": agent_container, "isolated_commands": docker_isolate},
         ),

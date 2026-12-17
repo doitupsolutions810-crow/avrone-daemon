@@ -87,6 +87,71 @@ def _emit(ctx: "AgentContext", kind: str, **data: Any) -> None:
             pass
 
 
+# --------------------------------------------------------------------------- same-run agent dialogue
+
+async def t_agent_peers(ctx: "AgentContext", args: dict[str, Any]) -> str:
+    """List live peers in this run, without exposing their prompts or private scratchpads."""
+    active = getattr(ctx.core, "active", {})
+    limit = _int(args.get("limit"), 32, 1, 100)
+    peers = []
+    for name, info in active.items() if isinstance(active, dict) else ():
+        if name == ctx.name or not isinstance(info, dict):
+            continue
+        if info.get("run_id") != ctx.run_id or info.get("status") != "working":
+            continue
+        peers.append({
+            "name": str(name),
+            "role": str(info.get("role") or ""),
+            "status": "working",
+            "parent": info.get("parent"),
+            "depth": info.get("depth", 0),
+        })
+    peers.sort(key=lambda item: (item["depth"], item["name"].casefold()))
+    peers = peers[:limit]
+    if str(args.get("format", "json")).strip().lower() == "text":
+        if not peers:
+            return "No other live agents are currently registered in this run."
+        return "Live peers in this run:\n" + "\n".join(
+            f"- {p['name']} ({p['role'] or 'agent'}; parent: {p['parent'] or 'Lead'}; depth: {p['depth']})"
+            for p in peers
+        )
+    return json.dumps({"run_id": ctx.run_id, "count": len(peers), "peers": peers},
+                      ensure_ascii=False, sort_keys=True)
+
+
+async def t_agent_message(ctx: "AgentContext", args: dict[str, Any]) -> str:
+    """Queue a typed, auditable message to another live agent in the same run."""
+    recipient = args.get("recipient")
+    message = args.get("message")
+    message_type = str(args.get("type", "message") or "message").strip().lower()
+    if not isinstance(recipient, str) or not recipient.strip():
+        return "ERROR: recipient must be the exact name of a live peer from agent_peers."
+    if not isinstance(message, str) or not message.strip():
+        return "ERROR: message must be a non-empty string."
+    if len(message) > 2000:
+        return "ERROR: message is longer than 2000 characters."
+    from .trinity import AGENT_MESSAGE_TYPES
+    if message_type not in AGENT_MESSAGE_TYPES:
+        return "ERROR: unsupported message type; use handoff, evidence_request, review_request, finding, proposal, question, status, acknowledgement, or message."
+    target = getattr(ctx.core, "active", {}).get(recipient.strip())
+    if not isinstance(target, dict) or target.get("run_id") != ctx.run_id or target.get("status") != "working":
+        return "ERROR: recipient is not a live agent in your current run."
+    message_id = uuid.uuid4().hex
+    accepted = ctx.core.message_agent(
+        recipient.strip(), message, sender=ctx.name, message_type=message_type,
+        run_id=ctx.run_id, message_id=message_id
+    )
+    if not accepted:
+        return "ERROR: the recipient's inbox is full or the agent stopped accepting messages."
+    return json.dumps({
+        "status": "queued",
+        "message_id": message_id,
+        "sender": ctx.name,
+        "recipient": recipient.strip(),
+        "type": message_type,
+    }, ensure_ascii=False, sort_keys=True)
+
+
 # --------------------------------------------------------------------------- web_search
 
 def _strip_tags(s: str) -> str:
@@ -1648,6 +1713,11 @@ async def t_priv_admin(ctx: "AgentContext", args: dict[str, Any]) -> str:
 
 
 EXTRA_TOOLS: list[tuple[str, str, str, Any]] = [
+    ("agent_message", "send a typed, auditable handoff or finding to a live peer in your current run; messages appear in the recipient inbox and CodeX log.",
+     '{"recipient": str, "message": str, "type"?: "handoff"|"evidence_request"|"review_request"|"finding"|"proposal"|"question"|"status"|"acknowledgement"|"message"}',
+     t_agent_message),
+    ("agent_peers", "list live peer agents in your current run by name, role, parent and depth; does not expose prompts or private scratchpads.",
+     '{"limit"?: int, "format"?: "json"|"text"}', t_agent_peers),
     ("web_search", "search the web (DuckDuckGo by default; Brave/Tavily if API keys set); returns numbered title/url/snippet results.",
      '{"query": str, "max_results"?: int}', t_web_search),
     ("python", "run a Python 3 snippet and return its stdout/stderr. Runs with cwd = your own agent dir when you have one (shared workspace via $AVRONE_SHARED_WORKSPACE), else in the workspace.",

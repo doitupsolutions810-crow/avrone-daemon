@@ -113,7 +113,7 @@ Avrone/
 │   ├── trial_contract.py        Versioned, bounded trial identity contract for cross-system evidence.
 │   ├── trial_receiver.py        Durable, idempotent receiver for authenticated AVRONE trial envelopes.
 │   ├── trinity.py               Trinity Core: the daemon kernel that orchestrates agents.
-├── skills/                 # 33 agent skills, one SKILL.md each
+├── skills/                 # 34 agent skills, one SKILL.md each
 ├── tests/                  # 446 test files, offline by default
 ├── tools/
 │   ├── agent_robust_fuzz.py
@@ -195,13 +195,15 @@ landed and the suite is green. End with what is still open.
 - Never commit secrets; `secret_scan` before pruning logs. Logs from before v0.28 may hold
   credentials: rotate them.
 
-## 5. Tools (92, generated from the registry)
+## 5. Tools (94, generated from the registry)
 | Tool | Args | What it does |
 |---|---|---|
 | `agent_home` | `{"format"?: "text"/"json"}` | read-only: report on YOUR OWN agent home: path (relative to the workspace), bytes used vs the AVRONE_AGENT_FS_QUOTA_MB quota, file count, whether it is containe |
+| `agent_message` | `{"recipient": str, "message": str, "type"?: "handoff"/"evidence_request"/"review_request"/"finding"/"proposal"/"question"/"status"/"acknowledgement"/"message"}` | send a typed, auditable handoff or finding to a live peer in your current run; messages appear in the recipient inbox and CodeX log. |
 | `agent_migrate` | `{"target"?: str}` | move YOUR agent home to a healthy peer node over the signed fleet gateway (needs AVRONE_AGENT_MIGRATE=on); target "auto" picks the coolest / least-loaded node. |
 | `agent_pack_export` | `{}` | bundle YOUR agent home (persistent dir + memory) into a verified, deterministic pack under agentpacks/; returns its name and sha256. |
 | `agent_pack_import` | `{"name": str}` | restore one of YOUR OWN agent packs (by name, from agentpacks/); hashes and paths are verified and it only replaces your home with a newer copy. |
+| `agent_peers` | `{"limit"?: int, "format"?: "json"/"text"}` | list live peer agents in your current run by name, role, parent and depth; does not expose prompts or private scratchpads. |
 | `api_surface` | `{}` | read-only: this node's HTTP routes and who can call each (public/admin/fleet-signed), and whether admin and fleet are enabled. |
 | `artifact_save` | `{"name": str, "content": str}` | save a deliverable file under artifacts/<run_id>/ and announce it; returns its path. |
 | `bridge_post` | `{"text": str, "kind"?: str, "refs"?: [str]}` | post to this run's shared bridge (every agent in the run sees it): kind finding/question/answer/correction/conclusion (default finding); refs = ids of posts it  |
@@ -291,8 +293,9 @@ landed and the suite is green. End with what is still open.
 | `web_search` | `{"query": str, "max_results"?: int}` | search the web (DuckDuckGo by default; Brave/Tavily if API keys set); returns numbered title/url/snippet results. |
 | `write_file` | `{"path": str, "content": str}` | create or overwrite a file. Relative paths land in your own persistent agent dir (quota applies); prefix `shared/` to write to the shared team workspace. |
 
-## 6. Skills (33)
+## 6. Skills (34)
 - **agent-comms-and-conclude**: How agents and their sub-agents talk on the run's shared learning bridge, reach a conclusion together, turn it into lessons the next run recalls, and relay posts between 
+- **agent-dialogue-protocol**: Coordinate same-run peers using typed handoffs, evidence requests and review messages; preserve delivery status and concise professional summaries without exposing privat
 - **agent-home-resilience**: Check your own agent home (path, quota use, container hosting, home node), keep it under the agent-fs quota, and make it survive thermal migration between nodes with veri
 - **agent-pack-hygiene**: Keep agent packs (portable agent homes + memory) trustworthy - verify before import, clear refused or stale packs, and keep secrets out of them.
 - **barcode-forensics**: Decode and analyze QR codes and other 2D/1D barcodes in an image, then verify what the payload claims.

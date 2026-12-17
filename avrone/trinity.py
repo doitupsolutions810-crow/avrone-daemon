@@ -679,6 +679,13 @@ def _plan_subtasks(reply: Any) -> Any:
     return []
 
 
+AGENT_MESSAGE_TYPES = frozenset({
+    "handoff", "evidence_request", "review_request", "finding", "proposal",
+    "question", "status", "acknowledgement", "message",
+})
+MAX_AGENT_INBOX_MESSAGES = 100
+
+
 class TrinityCore:
     def __init__(self, settings: Settings, llm: LLM, runner: Runner, codex: Codex,
                  tools: ToolRegistry | None = None):
@@ -694,17 +701,44 @@ class TrinityCore:
         # workers, so a hot or loaded node runs fewer of them at once (never fewer than 1).
         self.governor = Governor.from_settings(settings)
         self.active: dict[str, dict[str, Any]] = {}  # agent name -> status, for the HUD
-        self.inbox: dict[str, list[str]] = {}  # agent name -> messages waiting for its next step
+        self.inbox: dict[str, list[dict[str, Any] | str]] = {}  # typed messages waiting for each agent's next step
         self.run_agents: dict[str, int] = {}  # run id -> agents started (AVRONE_MAX_AGENTS_PER_RUN)
         self.squad_roles: dict[str, list[dict[str, str]]] = {}  # run id -> squad roles/focuses
 
-    def message_agent(self, name: str, text: str, sender: str = "operator") -> bool:
-        """Queue a message for a live agent; it reads it before its next step. False if not live."""
+    def message_agent(self, name: str, text: str, sender: str = "operator", *,
+                      message_type: str = "message", run_id: str | None = None,
+                      message_id: str | None = None) -> bool:
+        """Queue a typed message for a live agent, optionally pinned to the sender's run.
+
+        Messages are durable CodeX events and enter the recipient's inbox before its next model
+        step. The run pin prevents agents from addressing a different run by guessing its name.
+        """
         a = self.active.get(name)
         if not a or a.get("status") != "working":
             return False
-        self.inbox.setdefault(name, []).append(f"MESSAGE FROM {sender}: {text}")
-        self.codex.emit(a.get("run_id", "fleet"), "agent.message", name, sender=sender, text=text[:2000])
+        recipient_run = str(a.get("run_id") or "fleet")
+        if run_id is not None and recipient_run != str(run_id):
+            return False
+        if (not isinstance(text, str) or not text.strip()
+                or not isinstance(message_type, str) or message_type not in AGENT_MESSAGE_TYPES):
+            return False
+        text = text.strip()[:2000]
+        sender = str(sender or "operator")[:120]
+        message_id = str(message_id or uuid.uuid4().hex)[:80]
+        pending = self.inbox.setdefault(name, [])
+        if len(pending) >= MAX_AGENT_INBOX_MESSAGES:
+            self.codex.emit(recipient_run, "agent.message_refused", name, sender=sender, recipient=name,
+                            message_id=message_id, message_type=message_type, reason="inbox_full")
+            return False
+        if any(isinstance(item, dict) and item.get("id") == message_id for item in pending):
+            self.codex.emit(recipient_run, "agent.message_refused", name, sender=sender, recipient=name,
+                            message_id=message_id, message_type=message_type, reason="duplicate_id")
+            return False
+        record = {"id": message_id, "sender": sender, "recipient": name, "type": message_type,
+                  "text": text, "queued_at": time.time()}
+        pending.append(record)
+        self.codex.emit(recipient_run, "agent.message", name, sender=sender, recipient=name,
+                        message_id=message_id, message_type=message_type, text=text, status="queued")
         return True
 
     def _name(self, role: str) -> str:
@@ -849,8 +883,19 @@ class TrinityCore:
                 self.active[name]["status"] = "done"
             dropped = self.inbox.pop(name, None)
             if dropped:  # arrived during the agent's last turn: it never read them; say so
+                previews = []
+                ids = []
+                for item in dropped[:5]:
+                    if isinstance(item, dict):
+                        previews.append(
+                            f"MESSAGE FROM {item.get('sender', 'agent')}: {item.get('text', '')} "
+                            f"[type: {item.get('type', 'message')}]"
+                        )
+                        ids.append(item.get("id"))
+                    else:  # compatibility with an older in-memory inbox entry
+                        previews.append(str(item))
                 self.codex.emit(run_id, "agent.message_dropped", name, count=len(dropped),
-                                messages=[m[:500] for m in dropped[:5]])
+                                message_ids=ids, messages=[m[:500] for m in previews])
         self.codex.emit(run_id, "agent.done", name, result=result[:6000])
         return result
 
@@ -862,7 +907,19 @@ class TrinityCore:
         budget = {"arg_errors": 0, "spent": 0}  # consecutive ARG ERRORs; spent = stop validating
         for step in range(self.settings.max_steps):
             for note in self.inbox.pop(name, []):
-                messages.append({"role": "user", "content": reply_text(note) + "\nAct on this now, inside your own environment."})
+                if isinstance(note, dict):
+                    sender = str(note.get("sender") or "agent")[:120]
+                    note_text = str(note.get("text") or "")[:2000]
+                    note_type = str(note.get("type") or "message")
+                    message_id = str(note.get("id") or "")
+                    self.codex.emit(run_id, "agent.message_received", name, sender=sender, recipient=name,
+                                    message_id=message_id, message_type=note_type, text=note_text,
+                                    status="received")
+                    rendered = f"MESSAGE FROM {sender}: {note_text} [type: {note_type}]"
+                else:  # compatibility with any pre-upgrade inbox entry still in memory
+                    rendered = reply_text(note)
+                messages.append({"role": "user", "content": reply_text(rendered)
+                                 + "\nAct on this now, inside your own environment."})
             elided = compact_messages(messages, context_chars())
             if elided:
                 self.codex.emit(run_id, "context.compact", name, elided=elided, step=step)

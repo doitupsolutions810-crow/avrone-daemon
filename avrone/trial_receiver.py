@@ -1,6 +1,7 @@
 """Durable, idempotent receiver for authenticated AVRONE trial envelopes."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import math
@@ -10,6 +11,7 @@ import stat
 import sqlite3
 import time
 import unicodedata
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +28,9 @@ DB_SCHEMA_VERSION = 2  # v0 is unversioned; v1 adds per-delivery bridge provenan
 WAL_MODE_RETRY_SECONDS = 10.0
 WAL_MODE_RETRY_INITIAL_SECONDS = 0.01
 WAL_MODE_RETRY_MAX_SECONDS = 0.25
+INITIALIZATION_LOCK_TIMEOUT_SECONDS = 120.0
+INITIALIZATION_LOCK_RETRY_INITIAL_SECONDS = 0.01
+INITIALIZATION_LOCK_RETRY_MAX_SECONDS = 0.25
 
 
 SOURCE_IDENTITY_INSERT_TRIGGER_SQL = """
@@ -495,13 +500,16 @@ class TrialStore:
         finally:
             os.close(fd)
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(
+        self, *, created_identity: tuple[int, int] | None = None
+    ) -> sqlite3.Connection:
         self._assert_no_symlink_components(self.path.parent, "trial data directory")
         self._assert_private_parent()
         self._assert_sidecar_files()
         # For a new store, atomically create an owned 0600 file before SQLite
         # itself can create a permissive 0644 file under the process umask.
-        created_identity = self._create_private_database_once()
+        if created_identity is None:
+            created_identity = self._create_private_database_once()
         before = self._assert_database_file()
         # Carry the verified first-created (or winning) inode identity all
         # the way to the sqlite3.connect preflight. Otherwise, a new file
@@ -789,8 +797,113 @@ class TrialStore:
             if fd is not None:
                 os.close(fd)
 
+    @staticmethod
+    def _initialization_lock_path(path: Path) -> Path:
+        digest = hashlib.sha256(os.fsencode(Path(path).name)).hexdigest()
+        return Path(path).parent / f".avrone-trial-init-{digest}.lock"
+
+    @contextmanager
+    def _initialization_lock(self):
+        """Serialize first-open WAL/schema setup across processes.
+
+        SQLite's normal transaction locks protect writes after initialization,
+        but switching a brand-new empty file to WAL happens before BEGIN IMMEDIATE.
+        A private per-database flock prevents concurrent first-openers from racing
+        that journal-mode transition. The lock file is retained: unlinking a locked
+        inode would let a later opener lock a different inode and bypass waiters.
+        """
+        try:
+            import fcntl
+        except ImportError as exc:  # pragma: no cover - supported POSIX deployments
+            raise TrialStoreError(
+                "cross-process trial initialization locking is unavailable"
+            ) from exc
+
+        nofollow = getattr(os, "O_NOFOLLOW", None)
+        if nofollow is None:
+            raise TrialStoreError(
+                "secure trial initialization locking requires O_NOFOLLOW"
+            )
+        lock_path = self._initialization_lock_path(self.path)
+        fd = None
+        locked = False
+        try:
+            try:
+                self._assert_no_symlink_components(self.path.parent, "trial data directory")
+                self._assert_private_parent()
+                flags = os.O_RDWR | os.O_CREAT | nofollow | getattr(os, "O_CLOEXEC", 0)
+                fd = os.open(lock_path, flags, 0o600)
+                info = os.fstat(fd)
+                identity = (info.st_dev, info.st_ino)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise TrialStoreError(
+                        "trial initialization lock must be a regular single-link file"
+                    )
+                self._assert_file_owner(info, "trial initialization lock")
+                os.fchmod(fd, 0o600)
+                current = lock_path.lstat()
+                if ((current.st_dev, current.st_ino) != identity
+                        or not stat.S_ISREG(current.st_mode)
+                        or current.st_nlink != 1
+                        or stat.S_IMODE(current.st_mode) != 0o600):
+                    raise TrialStoreError("trial initialization lock identity or permissions changed")
+
+                deadline = time.monotonic() + INITIALIZATION_LOCK_TIMEOUT_SECONDS
+                delay = INITIALIZATION_LOCK_RETRY_INITIAL_SECONDS
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        locked = True
+                        break
+                    except OSError as exc:
+                        if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                            raise
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TrialStoreError("trial database initialization lock timed out") from exc
+                        time.sleep(min(delay, remaining))
+                        delay = min(delay * 2, INITIALIZATION_LOCK_RETRY_MAX_SECONDS)
+
+                # Recheck after waiting; never trust a replaced lock path or parent.
+                self._assert_private_parent()
+                after = os.fstat(fd)
+                named = lock_path.lstat()
+                if ((after.st_dev, after.st_ino) != identity
+                        or (named.st_dev, named.st_ino) != identity
+                        or stat.S_IMODE(after.st_mode) != 0o600
+                        or named.st_nlink != 1):
+                    raise TrialStoreError("trial initialization lock changed while waiting")
+            except TrialStoreError:
+                raise
+            except OSError as exc:
+                raise TrialStoreError("trial database initialization lock is unavailable") from exc
+
+            # Exceptions from initialization itself propagate unchanged; only setup errors above
+            # are translated into lock-specific failures.
+            yield
+        finally:
+            if fd is not None:
+                if locked:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                os.close(fd)
+
     def _initialize(self) -> None:
-        db = self._connect()
+        # Secure/exclusively create the database inode before provisioning the
+        # lock file. This preserves the database's own O_NOFOLLOW/fchmod failure
+        # semantics and ensures SQLite cannot open an ambient-permission file.
+        # Competing fresh creators are already serialized by O_EXCL; the
+        # cross-process lock then serializes WAL/schema initialization.
+        created_identity = self._create_private_database_once()
+        with self._initialization_lock():
+            self._initialize_under_lock(created_identity)
+
+    def _initialize_under_lock(
+        self, created_identity: tuple[int, int] | None = None
+    ) -> None:
+        db = self._connect(created_identity=created_identity)
         try:
             # Refuse a future schema before changing journal mode or database metadata.
             version = int(db.execute("PRAGMA user_version").fetchone()[0])

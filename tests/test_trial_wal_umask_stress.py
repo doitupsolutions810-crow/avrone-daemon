@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from avrone.trial_contract import make_trial
-from avrone.trial_receiver import TrialStore
+from avrone.trial_receiver import TrialStore, TrialStoreError
 
 
 WORKER = """

@@ -356,81 +356,86 @@ class TrialStore:
     def _make_storage_private_before_sqlite(
         self, database_identity: tuple[int, int],
     ) -> None:
-        """Normalize trusted legacy DB and existing sidecars before SQLite opens.
+        """Normalize the database and sidecars, retrying only verified pathname races.
 
-        A WAL-mode database can create/open -wal and -shm during sqlite3.connect
-        or the first PRAGMA. Chmodding the database only after connect is too
-        late: concurrent initializers may already have created 0644 sidecars
-        from a trusted legacy 0644 database. Pin and fchmod the main inode and
-        every existing sidecar first. Any sidecar created after the main DB is
-        private inherits the 0600 mode.
+        SQLite can unlink its -wal/-shm files when another process closes the
+        last connection. A stale lstat snapshot may consequently describe an
+        inode with st_nlink=0, or the path may point at a replacement by the
+        time it is opened. Recheck the pathname before classifying an observed
+        violation: a changed/disappeared inode is retried; a stable unsafe
+        inode remains a hard failure.
         """
         self._make_verified_file_private(
             self.path, database_identity, "trial database"
         )
         for suffix in ("-wal", "-shm", "-journal"):
             sidecar = Path(str(self.path) + suffix)
-            for _attempt in range(3):
+            secured = False
+            for _attempt in range(16):
                 try:
                     info = sidecar.lstat()
                 except FileNotFoundError:
-                    # SQLite may unlink a sidecar while another initializer is
-                    # normalizing the pre-connect state.
+                    secured = True
                     break
                 except OSError as exc:
                     raise TrialStoreError(
                         "trial database sidecar cannot be inspected"
                     ) from exc
 
-                unsafe_type = (
-                    not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                )
-                if unsafe_type:
-                    # A sidecar can be removed/replaced between independent
-                    # SQLite open/last-close operations. Only retry when a
-                    # second pathname sample proves that the object changed.
-                    # A stable symlink, special file or hardlink still fails closed.
+                snapshot = (info.st_dev, info.st_ino, info.st_mode, info.st_nlink)
+
+                def path_still_names_snapshot() -> bool:
                     try:
                         current = sidecar.lstat()
                     except FileNotFoundError:
-                        continue
-                    if (
-                        (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino)
-                        or current.st_mode != info.st_mode
-                        or current.st_nlink != info.st_nlink
-                    ):
+                        return False
+                    except OSError as exc:
+                        raise TrialStoreError(
+                            "trial database sidecar cannot be revalidated"
+                        ) from exc
+                    return (
+                        current.st_dev, current.st_ino,
+                        current.st_mode, current.st_nlink,
+                    ) == snapshot
+
+                # A transient unlink/replace is not evidence of a hostile
+                # path. Re-open the current name instead of blessing the stale
+                # inode; a stable bad inode is still rejected below.
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    if not path_still_names_snapshot():
                         continue
                     raise TrialStoreError(
                         "trial database sidecar must be a regular single-link file"
                     )
 
-                self._assert_file_owner(info, "trial database sidecar")
                 try:
-                    self._make_verified_file_private(
-                        sidecar, (info.st_dev, info.st_ino), "trial database sidecar",
-                        allow_missing=True,
-                    )
-                except TrialStoreError as exc:
-                    # The descriptor-pinned helper deliberately rejects an
-                    # inode swap. Re-sample once at this boundary so a legitimate
-                    # SQLite unlink/replace is retried, while a stable hostile
-                    # pathname is not normalized or followed.
-                    try:
-                        current = sidecar.lstat()
-                    except FileNotFoundError:
-                        break
-                    if (
-                        (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino)
-                        or current.st_mode != info.st_mode
-                        or current.st_nlink != info.st_nlink
-                    ):
+                    self._assert_file_owner(info, "trial database sidecar")
+                except TrialStoreError:
+                    if not path_still_names_snapshot():
                         continue
                     raise
+
+                try:
+                    self._make_verified_file_private(
+                        sidecar, (info.st_dev, info.st_ino),
+                        "trial database sidecar", allow_missing=True,
+                    )
+                except TrialStoreError:
+                    # If SQLite removed or replaced the observed inode while
+                    # it was being pinned, retry against the current name.
+                    # Otherwise preserve the security failure unchanged.
+                    if not path_still_names_snapshot():
+                        continue
+                    raise
+                secured = True
                 break
-            else:
+
+            if not secured:
                 raise TrialStoreError(
-                    "trial database sidecar changed repeatedly during validation: " + suffix
+                    "trial database sidecar changed repeatedly during permission finalization: "
+                    + suffix
                 )
+
         self._assert_sidecar_files(require_private=True)
 
     def _create_private_database_once(self) -> tuple[int, int] | None:

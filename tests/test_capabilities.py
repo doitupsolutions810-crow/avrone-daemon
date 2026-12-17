@@ -4,11 +4,14 @@ from types import SimpleNamespace
 from avrone.capabilities import capability_snapshot
 
 
-def _core(runner="docker", *, shell=True, network=False, mode="live", tools=()):
-    settings = SimpleNamespace(
+def _core(runner="docker", *, shell=True, network=False, agent_network=None, mode="live", tools=()):
+    values = dict(
         runner="auto", agents_can_shell=shell, allow_network=network,
         llm_mode=mode, provider="ollama", llm_model="qwen2.5:3b",
     )
+    if agent_network is not None:
+        values["agent_allow_network"] = agent_network
+    settings = SimpleNamespace(**values)
     return SimpleNamespace(
         settings=settings,
         runner=SimpleNamespace(kind=runner),
@@ -88,3 +91,29 @@ def test_snapshot_has_explicit_mitigation_and_success_criteria():
     for capability in report["capabilities"].values():
         assert capability["mitigation"]
         assert capability["success_criteria"]
+
+
+def test_new_runtime_keeps_research_network_without_direct_shell_egress():
+    report = capability_snapshot(_core("docker", network=True, agent_network=False), env={})
+    caps = report["capabilities"]
+    assert caps["network_access"]["status"] == "shared_policy"
+    assert caps["web_search"]["status"] == "available_unverified"
+    assert caps["agent_container_network"]["status"] == "disabled"
+    assert caps["agent_container_network"]["enabled"] is False
+    assert "server-side search" in caps["agent_container_network"]["summary"]
+
+
+def test_explicit_agent_egress_is_reported_as_shared_not_allowlisted():
+    report = capability_snapshot(_core("docker", network=True, agent_network=True), env={})
+    caps = report["capabilities"]
+    assert caps["agent_container_network"]["status"] == "shared_policy"
+    assert caps["agent_container_network"]["enabled"] is True
+    assert "not enforced per agent" in caps["agent_container_network"]["summary"]
+    assert caps["per_agent_network_egress"]["status"] == "unsupported"
+
+
+def test_older_runtime_reports_shared_network_policy_without_claiming_separation():
+    report = capability_snapshot(_core("docker", network=True), env={})
+    entry = report["capabilities"]["agent_container_network"]
+    assert entry["status"] == "shared_policy"
+    assert entry["evidence"]["separate_setting"] is False

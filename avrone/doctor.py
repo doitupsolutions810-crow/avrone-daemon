@@ -228,7 +228,13 @@ def run_doctor(settings: Any = None, *, env: Mapping[str, str] | None = None,
         "abs_read": "on" if abs_read_allowed(env) else "off",
         "fleet": "on" if fleet_tok != "unset" else "off",
         "fleet_allowlist": f"{len(fleet_allow)} node(s)" if fleet_allow else "(any node)",
-        "host_shell": "on" if (settings.agents_can_shell and effective_local) else "off",
+        "host_shell": "on" if (
+            settings.agents_can_shell and effective_local
+            and switch_word(env.get("AVRONE_AGENT_HOST_EXECUTION"), "deny") == "allow"
+        ) else "off",
+        "agent_host_execution": (
+            "allow" if switch_word(env.get("AVRONE_AGENT_HOST_EXECUTION"), "deny") == "allow" else "deny"
+        ),
         # round 86: the same cleaning fleet._env does, so quoted words report what the node does
         "fleet_privileged": "allow" if switch_word(env.get("AVRONE_FLEET_PRIVILEGED"), "") == "allow" else "deny",
         "fleet_offload": _one_of(switch_word(env.get("AVRONE_FLEET_OFFLOAD"), "off"), ("off", "spill", "spread"), "off"),

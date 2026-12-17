@@ -55,6 +55,10 @@ class AgentNode:
     env_vars: Dict[str, str] = field(default_factory=dict)
     mcp_endpoint: str = ""
     terminal_session: str = ""
+    workdir: str = ""
+    runtime_status: str = "profile_only"
+    runtime_summary: str = "Agent profile registered; separate worker, systemd and MCP adapters are not attached."
+    runtime_capabilities: Dict[str, str] = field(default_factory=dict)
 
     def think(self, thought: str):
         entry = {"t": time.time(), "thought": thought}

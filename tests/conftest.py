@@ -3,6 +3,8 @@ import os
 
 os.environ["AVRONE_LLM_MODE"] = "mock"
 os.environ["AVRONE_RUNNER"] = "local"
+# Existing unit tests intentionally exercise LocalRunner. Production keeps agent host execution blocked.
+os.environ["AVRONE_AGENT_HOST_EXECUTION"] = "allow"
 os.environ["AVRONE_ADMIN_TOKEN"] = "test-token"
 # The health governor reads real host sensors; keep the suite deterministic on a busy CI box.
 # tests/test_governor.py turns it on explicitly with injected (fake) readers.

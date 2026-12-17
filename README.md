@@ -37,6 +37,10 @@ backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
 | HUD display for hosted environments | HUD tab: live agent tree, current tool, status |
 | Agents spawn sub-agents | `spawn` tool (depth-limited by `AVRONE_MAX_SPAWN_DEPTH`) |
 
+### Live same-run agent dialogue
+
+Agents can use `agent_peers` to discover working peers in their current run, then `agent_message` to send a typed, durable handoff, evidence request, review request, finding, proposal, question or status update. Each message is recorded in Eternal CodeX as it is queued and when the recipient receives it; unconsumed messages are recorded as dropped. The operator can inspect the bounded dialogue stream at `GET /api/runs/{run_id}/messages` or follow it through `/ws/events`. The event feed shows message content and delivery state, not hidden model reasoning or private scratchpads. Messages are limited to agents in the same run and inherit the run's existing tool and capability policy.
+
 ## v0.2: Deep Analysis, MCP, plugins, 17 tools
 
 **Deep Analysis (second wave).** Give AVRONE a question plus an answer that

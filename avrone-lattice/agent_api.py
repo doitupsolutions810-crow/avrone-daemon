@@ -248,16 +248,17 @@ def _safe_dialogue_payload(msg_type: Any, payload: Any) -> Dict[str, Any]:
         if isinstance(value, str):
             bounded = value[:500]
             # Remove credential-like strings even from otherwise safe evidence fields.
-            bounded = re.sub(
-                r"(?i)(bearer\\s+)[A-Za-z0-9._~+/-]{8,}|"
-                r"(?i)(api[_-]?key|token|secret|password)\\s*[:=]\\s*[^\\s,;]+",
-                r"\\1[REDACTED]",
-                bounded,
+            credential_pattern = re.compile(
+                r"bearer\\s+[A-Za-z0-9._~+/-]{8,}|"
+                r"(?:api[_-]?key|token|secret|password)\\s*[:=]\\s*[^\\s,;]+",
+                re.IGNORECASE,
             )
+            bounded = credential_pattern.sub("[REDACTED]", bounded)
             if key == "url":
                 try:
                     parsed = urlsplit(bounded)
-                    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                    if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                            or parsed.username is not None or parsed.password is not None):
                         continue
                     bounded = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
                 except Exception:

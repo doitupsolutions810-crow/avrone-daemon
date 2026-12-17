@@ -192,7 +192,8 @@ def test_docker_runner_persistent_mode(tmp_path, monkeypatch):
     assert ["docker", "rm", "-f", "avrone-agent-edge1-researcher"] in seen
 
 
-def test_docker_runner_off_by_default_unchanged(tmp_path, monkeypatch):
+def test_docker_runner_shared_path_when_agent_container_is_off(tmp_path, monkeypatch):
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")
     s = _settings(tmp_path)
     r = DockerRunner(s)
     seen = []
@@ -699,7 +700,7 @@ def test_doctor_migrate_open_allowlist(tmp_path):
     s = Settings(workspace=tmp_path / "ws", data_dir=tmp_path / "data")
     base = {"AVRONE_FLEET_TOKEN": "x" * 32}
     rep = _doc(base, s)
-    assert rep["toggles"]["agent_migrate"] == "off" and rep["toggles"]["agent_container"] == "off"
+    assert rep["toggles"]["agent_migrate"] == "off" and rep["toggles"]["agent_container"] == "persistent"
     assert not _checks(rep, "security.agent_migrate")
     rep = _doc({**base, "AVRONE_AGENT_MIGRATE": "on"}, s)
     assert [c["status"] for c in _checks(rep, "security.agent_migrate")] == ["warn"]

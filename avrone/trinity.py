@@ -719,7 +719,8 @@ class TrinityCore:
         recipient_run = str(a.get("run_id") or "fleet")
         if run_id is not None and recipient_run != str(run_id):
             return False
-        if not isinstance(text, str) or not text.strip() or message_type not in AGENT_MESSAGE_TYPES:
+        if (not isinstance(text, str) or not text.strip()
+                or not isinstance(message_type, str) or message_type not in AGENT_MESSAGE_TYPES):
             return False
         text = text.strip()[:2000]
         sender = str(sender or "operator")[:120]

@@ -502,3 +502,43 @@ def test_research_github_token_only_attached_to_exact_api_host(monkeypatch):
     assert seen[-1] == ("api.github.com", "Bearer secret-test-token")
     rt._get("https://api.github.com.evil.example/rate_limit")
     assert seen[-1] == ("api.github.com.evil.example", None)
+
+
+
+def test_research_http_error_status_is_not_returned_as_success(monkeypatch):
+    rt = ResearchTools()
+    monkeypatch.setattr(rt, "_resolve_public_ips", lambda host, port: ["93.184.216.34"])
+    monkeypatch.setattr(
+        rt, "_request_public_once",
+        lambda *args, **kwargs: (403, {"content-type": "text/plain"}, b"forbidden"),
+    )
+    result = rt.scrape_url("https://example.com/blocked")
+    assert "error" in result and "ValueError" in result["error"]
+    assert rt.audit()["blocked_count"] >= 1
+
+
+def test_github_read_file_rejects_path_traversal_without_fetch(monkeypatch):
+    rt = ResearchTools(allowed_repos=["octocat/demo"])
+    calls = []
+    monkeypatch.setattr(rt, "_get", lambda url: calls.append(url) or "should not fetch")
+    for path in ("../secret", "folder/../../secret", "/etc/passwd", "folder\\..\\secret", "a?token=leak"):
+        result = rt.github_read_file("octocat", "demo", path)
+        assert result.startswith("BLOCKED:")
+    assert calls == []
+
+
+def test_github_read_file_encodes_each_safe_path_segment(monkeypatch):
+    rt = ResearchTools(allowed_repos=["octocat/demo"])
+    calls = []
+    monkeypatch.setattr(rt, "_get", lambda url: calls.append(url) or "file contents")
+    result = rt.github_read_file("octocat", "demo", "docs/space name.md", "feature/safe")
+    assert result == "file contents"
+    assert calls == ["https://raw.githubusercontent.com/octocat/demo/feature%2Fsafe/docs/space%20name.md"]
+
+
+def test_research_invalid_limits_and_github_scope_are_handled_as_data():
+    rt = ResearchTools()
+    assert "error" in rt.web_search("query", "not-a-number")[0]
+    assert "error" in rt.github_search("query", per_page={"bad": "value"})[0]
+    assert "error" in rt.github_search("query", scope_user="user name")[0]
+    assert "error" in rt.scrape_url("https://example.com", max_chars=object())

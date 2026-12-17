@@ -117,11 +117,33 @@ def test_run_id_traversal_is_404(client):
     assert client.get("/api/runs/..%2F..%2Fetc%2Fpasswd").status_code == 404
 
 
+def test_run_messages_api_filters_durable_dialogue_events(client):
+    from avrone import server
+    cx = server.core().codex
+    cx.emit("dialogue01", "tool.call", "Builder-1", tool="shell")
+    cx.emit("dialogue01", "agent.message", "Reviewer-1", sender="Builder-1",
+            recipient="Reviewer-1", message_id="msg-1", message_type="review_request",
+            text="Please review the edge-case patch.", status="queued")
+    cx.emit("dialogue01", "agent.message_received", "Reviewer-1", sender="Builder-1",
+            recipient="Reviewer-1", message_id="msg-1", message_type="review_request",
+            text="Please review the edge-case patch.", status="received")
+    response = client.get("/api/runs/dialogue01/messages?limit=10")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 2 and data["count"] == 2 and data["has_more"] is False
+    assert [item["kind"] for item in data["messages"]] == [
+        "agent.message", "agent.message_received"
+    ]
+    assert data["messages"][0]["data"]["message_type"] == "review_request"
+    assert client.get("/api/runs/dialogue01/messages?limit=0").status_code == 400
+
+
 # ---------------------------------------------------------------- misc read endpoints
 def test_read_endpoints(client):
     assert client.get("/").status_code == 200
     names = {t["name"] for t in client.get("/api/tools").json()}
-    assert {"shell", "read_file", "write_file", "fetch", "spawn"} <= names
+    assert {"shell", "read_file", "write_file", "fetch", "spawn",
+            "agent_message", "agent_peers"} <= names
     assert isinstance(client.get("/api/extensions").json(), dict)
     assert client.get("/api/gateway").status_code == 200
     assert "accepted" in client.get("/api/evolve").json()

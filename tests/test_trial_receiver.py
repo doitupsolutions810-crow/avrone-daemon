@@ -559,5 +559,10 @@ def test_initialization_lock_refuses_symlink(tmp_path):
     with pytest.raises(TrialStoreError, match="initialization lock"):
         TrialStore(path)
     assert outside.read_text(encoding="utf-8") == "must remain unchanged"
-    assert not path.exists()
+    # The database inode is securely O_EXCL-created before taking the init lock,
+    # but SQLite never opens it when the lock path is hostile.
+    db_info = path.lstat()
+    assert stat.S_ISREG(db_info.st_mode)
+    assert stat.S_IMODE(db_info.st_mode) == 0o600
+    assert db_info.st_size == 0
     assert stat.S_ISLNK(lock_path.lstat().st_mode)

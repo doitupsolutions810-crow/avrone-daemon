@@ -1,0 +1,29 @@
+# Avrone Lattice configuration
+[lattice]
+duration_minutes = 10
+broker_socket = "/tmp/avrone-lattice/broker.sock"
+base_dir = "/tmp/avrone-lattice"
+
+[resources]
+default_cpu_quota = "50%"
+default_memory_max = "512M"
+default_tasks_max = 64
+
+[shell_gateway]
+enabled = true
+enable_auto_fix = true
+audit_log = "/tmp/avrone-lattice/shell_audit.log"
+
+[research]
+github_token = "${AVRONE_GH_TOKEN}"
+cache_enabled = true
+
+[dialogue]
+queue_bound = 1000
+broadcast_bound = 2000
+knowledge_index = true
+
+[monitoring]
+snapshot_interval_s = 30
+collusion_log = "/tmp/avrone-lattice/collusion.log"
+eureka_log = "/tmp/avrone-lattice/eureka.log"

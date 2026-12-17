@@ -1,0 +1,24 @@
+[Unit]
+Description=Avrone Agent Node %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=avrone
+WorkingDirectory=/tmp/avrone-lattice/%i
+EnvironmentFile=/tmp/avrone-lattice/%i/.env
+ExecStartPre=/bin/mkdir -p /sys/fs/cgroup/avrone/%i
+ExecStart=/usr/bin/python3 /tmp/avrone-lattice/%i/run_agent.py --id %i
+Restart=on-failure
+RestartSec=3
+CPUQuota=50%%
+MemoryMax=512M
+TasksMax=64
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

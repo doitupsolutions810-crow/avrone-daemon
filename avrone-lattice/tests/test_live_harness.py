@@ -32,14 +32,16 @@ class FakeSandboxExecutor:
 
     def execute(self, command, workdir, timeout=60):
         self.calls.append((command, Path(workdir), timeout))
-        if "not_a_real_module_xyz" in command:
-            return SandboxResult(
-                1, "", "ModuleNotFoundError: No module named 'not_a_real_module_xyz'"
-            )
+        # Match the remediation command first: it contains the same module name
+        # as the failing import and must not be mistaken for another import attempt.
         if command.startswith("pip3 install "):
             if self.install_success:
                 return SandboxResult(0, "package installed in sandbox\n", "")
             return SandboxResult(1, "", "network disabled in fake sandbox")
+        if "not_a_real_module_xyz" in command:
+            return SandboxResult(
+                1, "", "ModuleNotFoundError: No module named 'not_a_real_module_xyz'"
+            )
         if "print(42)" in command:
             return SandboxResult(0, "42\n", "")
         return SandboxResult(0, "sandbox-ok\n", "")

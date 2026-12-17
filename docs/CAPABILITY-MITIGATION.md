@@ -29,7 +29,7 @@ AVRONE should keep useful functions available when a hosting limitation prevents
 ## Current capability boundaries
 
 - **Agent shell:** safe only when commands execute in a verified Docker-backed agent home or isolated per-command container. A LocalRunner process is host execution, not an isolation boundary.
-- **Per-agent containers:** the daemon supports persistent dedicated Docker homes and isolated command containers. The active configuration and runner determine whether these are engaged.
+- **Per-agent containers:** dedicated persistent Docker homes are the default with a Docker runner; `AVRONE_AGENT_CONTAINER=off` is an explicit legacy opt-out. Container creation is lazy, so the capability is configured-but-unverified until each agent's first-use provision/health check succeeds.
 - **Systemd per agent:** unsupported by the present agent-home container, which does not boot systemd. Use a dedicated VM/systemd adapter only for workloads that require service management.
 - **Per-agent egress allowlists:** unsupported in the current runtime. Network policy is node/container scoped. Keep networking off when it is unnecessary; use an egress proxy/firewall adapter for research agents.
 - **Model provider:** mock mode is explicitly not a live model connection. Live provider settings remain unverified until a bounded authenticated probe succeeds.

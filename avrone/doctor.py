@@ -235,7 +235,7 @@ def run_doctor(settings: Any = None, *, env: Mapping[str, str] | None = None,
         "squad_dispatch": _one_of(switch_word(env.get("AVRONE_SQUAD_DISPATCH"), "local"),
                                   ("local", "network", "hybrid"), "local"),
         "privileged_nodes": str(len([h for h in (env.get("AVRONE_PRIVILEGED_NODES") or "").split(",") if h.strip()])),
-        "agent_container": "persistent" if switch_word(env.get("AVRONE_AGENT_CONTAINER"), "") == "persistent" else "off",
+        "agent_container": "persistent" if switch_word(env.get("AVRONE_AGENT_CONTAINER"), "persistent") == "persistent" else "off",
         "agent_migrate": "on" if switch_word(env.get("AVRONE_AGENT_MIGRATE"), "") in _TRUE - {"allow"} else "off",
     }
     checks.append(Check("toggles", INFO, " ".join(f"{k}={v}" for k, v in toggles.items())))

@@ -1,6 +1,6 @@
 """Persistent, per-agent containers ("agent homes") for the Docker runner.
 
-    AVRONE_AGENT_CONTAINER   off | persistent   (default off)
+    AVRONE_AGENT_CONTAINER   off | persistent   (default persistent)
 
 With ``persistent`` and the Docker runner active, every agent that runs a command gets ONE
 long-lived, named container
@@ -20,8 +20,8 @@ Every docker argv is built by a PURE function here (``persistent_run_argv`` / ``
 ``inspect_argv`` / ``rm_argv``) so it is unit-testable without Docker. ``AgentContainerPool``
 drives them through an injected async ``exec`` callable and an injected clock.
 
-Off (the default) changes nothing: the runner keeps its v0.16 behaviour (shared container, or a
-throwaway container per command with AVRONE_AGENT_DOCKER_ISOLATE=1).
+Set AVRONE_AGENT_CONTAINER=off to keep the legacy shared-container behaviour (or use
+AVRONE_AGENT_DOCKER_ISOLATE=1 for an isolated container per command).
 """
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ _NAME_BAD = re.compile(r"[^a-z0-9_.-]+")
 def container_mode() -> str:
     """'persistent' or 'off' (anything unrecognised is off: fails closed to v0.16 behaviour)."""
     from .config import switch_word
-    v = switch_word(os.environ.get("AVRONE_AGENT_CONTAINER"), "off")
+    v = switch_word(os.environ.get("AVRONE_AGENT_CONTAINER"), "persistent")
     return "persistent" if v == "persistent" else "off"
 
 

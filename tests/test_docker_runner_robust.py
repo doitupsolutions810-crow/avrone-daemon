@@ -204,6 +204,7 @@ def test_persistent_home_died_is_recreated(tmp_path, fake, monkeypatch):
 
 
 def test_isolated_run_is_named_and_removed_on_timeout(tmp_path, fake, monkeypatch):
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")
     monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", "1")
     s = _settings(tmp_path); r = DockerRunner(s); run(r.start())
     d = agentfs.agent_dir(s.workspace, "Coder")
@@ -215,6 +216,7 @@ def test_isolated_run_is_named_and_removed_on_timeout(tmp_path, fake, monkeypatc
 
 
 def test_isolated_run_not_removed_when_it_finished(tmp_path, fake, monkeypatch):
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")
     monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", "1")
     s = _settings(tmp_path); r = DockerRunner(s); run(r.start())
     res = run(r.run("echo ok", cwd=agentfs.agent_dir(s.workspace, "Coder")))
@@ -222,6 +224,7 @@ def test_isolated_run_not_removed_when_it_finished(tmp_path, fake, monkeypatch):
 
 
 def test_isolated_run_removed_on_cancel(tmp_path, monkeypatch):
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")
     monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", "1")
     s = _settings(tmp_path); r = DockerRunner(s)
     calls = []

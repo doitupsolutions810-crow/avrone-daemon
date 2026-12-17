@@ -151,7 +151,7 @@ def test_real_export_shows_up(env):
 def test_container_state_without_docker(env, monkeypatch):
     monkeypatch.setattr(ah.shutil, "which", lambda name: None)
     c = js(env)["container"]
-    assert c["mode"] == "off" and not c["docker_present"] and not c["hosted"] and c["live"] is None
+    assert c["mode"] == "persistent" and not c["docker_present"] and not c["hosted"] and c["live"] is None
     assert c["name"] == agentcontainer.container_name("node-a", "builder")
     assert "docker=no" in call(env)
 

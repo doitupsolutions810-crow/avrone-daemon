@@ -61,8 +61,8 @@ class FakeDocker:
 
 
 # ------------------------------------------------------------------ 1. persistent container argv
-def test_defaults_off():
-    assert ac.container_mode() == "off"
+def test_defaults_persistent():
+    assert ac.container_mode() == "persistent"
     assert ac.mem_mb() == 512 and ac.cpus() == 1.0 and ac.idle_secs() == 600.0
 
 
@@ -71,6 +71,8 @@ def test_mode_and_limits_env(monkeypatch):
     monkeypatch.setenv("AVRONE_AGENT_MEM_MB", "1024")
     monkeypatch.setenv("AVRONE_AGENT_CPUS", "2.5")
     assert ac.container_mode() == "persistent" and ac.mem_mb() == 1024 and ac.cpus() == 2.5
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")
+    assert ac.container_mode() == "off"  # explicit operator opt-out remains supported
     monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "yes-please")
     monkeypatch.setenv("AVRONE_AGENT_MEM_MB", "junk")
     monkeypatch.setenv("AVRONE_AGENT_CPUS", "-3")
@@ -190,7 +192,8 @@ def test_docker_runner_persistent_mode(tmp_path, monkeypatch):
     assert ["docker", "rm", "-f", "avrone-agent-edge1-researcher"] in seen
 
 
-def test_docker_runner_off_by_default_unchanged(tmp_path, monkeypatch):
+def test_docker_runner_shared_path_when_agent_container_is_off(tmp_path, monkeypatch):
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")
     s = _settings(tmp_path)
     r = DockerRunner(s)
     seen = []
@@ -697,7 +700,7 @@ def test_doctor_migrate_open_allowlist(tmp_path):
     s = Settings(workspace=tmp_path / "ws", data_dir=tmp_path / "data")
     base = {"AVRONE_FLEET_TOKEN": "x" * 32}
     rep = _doc(base, s)
-    assert rep["toggles"]["agent_migrate"] == "off" and rep["toggles"]["agent_container"] == "off"
+    assert rep["toggles"]["agent_migrate"] == "off" and rep["toggles"]["agent_container"] == "persistent"
     assert not _checks(rep, "security.agent_migrate")
     rep = _doc({**base, "AVRONE_AGENT_MIGRATE": "on"}, s)
     assert [c["status"] for c in _checks(rep, "security.agent_migrate")] == ["warn"]

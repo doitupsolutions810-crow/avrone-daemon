@@ -249,7 +249,8 @@ def test_agent_volume_args(tmp_path):
 
 
 def test_docker_run_passes_argv_without_docker(tmp_path, monkeypatch):
-    """run() builds the argv and hands it to _exec; docker itself is never invoked."""
+    """Legacy shared-container argv is retained when the operator explicitly opts out."""
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")
     monkeypatch.delenv("AVRONE_AGENT_DOCKER_ISOLATE", raising=False)
     s = _settings(tmp_path)
     r = DockerRunner(s)

@@ -67,8 +67,14 @@ class ResearchTools:
         self.token = github_token
         self.ua = user_agent
         self.cache: Dict[str, Any] = {}
-        self.allowed_repos: Set[str] = set(allowed_repos or [])
-        self.allow_public = allow_public
+        requested_repos = allowed_repos if isinstance(allowed_repos, (list, tuple, set)) else []
+        self.allowed_repos: Set[str] = set()
+        for item in requested_repos:
+            if isinstance(item, str) and item.count("/") == 1:
+                owner, repo = item.split("/", 1)
+                if self._valid_repo_name(owner, repo):
+                    self.allowed_repos.add(f"{owner}/{repo}")
+        self.allow_public = bool(allow_public)
         self.blocked_attempts: List[Dict[str, str]] = []
 
     def _record_url_block(self, url: str, reason: str) -> None:
@@ -302,7 +308,7 @@ class ResearchTools:
                       scope_user: str = "") -> List[Dict]:
         if not isinstance(query, str) or not query.strip() or len(query) > 2048:
             return [{"error": "query must be a non-empty string of at most 2048 characters"}]
-        if kind not in {"code", "repositories", "issues", "commits"}:
+        if not isinstance(kind, str) or kind not in {"code", "repositories", "issues", "commits"}:
             return [{"error": "unsupported GitHub search kind"}]
         if scope_user and (
             not isinstance(scope_user, str)
@@ -332,7 +338,11 @@ class ResearchTools:
             return f"BLOCKED: {json.dumps(b)}"
         try:
             safe_path = self._safe_repo_path(path)
-            if not isinstance(ref, str) or not ref or len(ref) > 255 or any(ord(ch) < 0x20 for ch in ref):
+            if (
+                not isinstance(ref, str) or not ref or len(ref) > 255
+                or any(ord(ch) < 0x20 for ch in ref)
+                or any(segment in {"", ".", ".."} for segment in ref.split("/"))
+            ):
                 raise ValueError("repository ref is invalid")
             safe_ref = quote(ref, safe="")
         except ValueError as exc:
@@ -372,8 +382,14 @@ class ResearchTools:
         try:
             meta = json.loads(self._get(meta_url))
             branch = meta.get("default_branch", "main")
+            if (
+                not isinstance(branch, str) or not branch or len(branch) > 255
+                or any(ord(ch) < 0x20 for ch in branch)
+                or any(segment in {"", ".", ".."} for segment in branch.split("/"))
+            ):
+                return {"repo": f"{owner}/{repo}", "error": "repository returned an invalid default branch"}
             tree_url = (f"https://api.github.com/repos/{owner}/{repo}/git/trees/"
-                        f"{quote_plus(branch)}?recursive=1")
+                        f"{quote(branch, safe='')}?recursive=1")
             tree = json.loads(self._get(tree_url)).get("tree", [])
             files = [item["path"] for item in tree if item["type"] == "blob"][:max(1, min(max_files, 50))]
             readme = ""

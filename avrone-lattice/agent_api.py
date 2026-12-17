@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from lattice_core import LatticeMonitor
+from lattice_core import LatticeMonitor, MessageType
 from agent_node import AgentNodeProvisioner
 from agent_factory import AgentFactory, ROLE_PRESETS
 

@@ -53,6 +53,7 @@ def test_plain_mode_kept(tmp_path):
 
 class _Runner:
     def __init__(self, ws):
+        self.kind = "local"  # subprocess fake; tests/conftest opts in explicitly
         self.workspace = ws
         self.cmds = []
 

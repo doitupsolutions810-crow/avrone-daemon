@@ -167,7 +167,7 @@ class SessionRunner:
             node.state = NodeState.FAILED
             await asyncio.sleep(0.5)
             node.state = NodeState.RECOVERING
-            node.fixes_applied += 1
+            node.recoveries += 1
             node.think("recovered; will retry research next round with narrower query")
 
     async def _build_act_live(self, node: AgentNode):

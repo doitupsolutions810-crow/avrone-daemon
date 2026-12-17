@@ -500,13 +500,16 @@ class TrialStore:
         finally:
             os.close(fd)
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(
+        self, *, created_identity: tuple[int, int] | None = None
+    ) -> sqlite3.Connection:
         self._assert_no_symlink_components(self.path.parent, "trial data directory")
         self._assert_private_parent()
         self._assert_sidecar_files()
         # For a new store, atomically create an owned 0600 file before SQLite
         # itself can create a permissive 0644 file under the process umask.
-        created_identity = self._create_private_database_once()
+        if created_identity is None:
+            created_identity = self._create_private_database_once()
         before = self._assert_database_file()
         # Carry the verified first-created (or winning) inode identity all
         # the way to the sqlite3.connect preflight. Otherwise, a new file
@@ -893,12 +896,14 @@ class TrialStore:
         # semantics and ensures SQLite cannot open an ambient-permission file.
         # Competing fresh creators are already serialized by O_EXCL; the
         # cross-process lock then serializes WAL/schema initialization.
-        self._create_private_database_once()
+        created_identity = self._create_private_database_once()
         with self._initialization_lock():
-            self._initialize_under_lock()
+            self._initialize_under_lock(created_identity)
 
-    def _initialize_under_lock(self) -> None:
-        db = self._connect()
+    def _initialize_under_lock(
+        self, created_identity: tuple[int, int] | None = None
+    ) -> None:
+        db = self._connect(created_identity=created_identity)
         try:
             # Refuse a future schema before changing journal mode or database metadata.
             version = int(db.execute("PRAGMA user_version").fetchone()[0])

@@ -37,6 +37,14 @@ backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
 | HUD display for hosted environments | HUD tab: live agent tree, current tool, status |
 | Agents spawn sub-agents | `spawn` tool (depth-limited by `AVRONE_MAX_SPAWN_DEPTH`) |
 
+## Runtime capability mitigation
+
+The read-only `GET /api/capabilities` endpoint reports what the running node can actually provide, what is merely configured, and what requires an adapter. It is local/admin gated and does not probe external services or reveal credential values.
+
+The registry uses a detect → classify → route → verify → checkpoint method. Each capability includes a status, concise summary, mitigation and measurable success criteria. In particular, it distinguishes Docker execution from per-agent isolation, marks LocalRunner as unsafe host execution, and explicitly reports per-agent systemd and per-agent outbound egress allowlists as unsupported until a verified runtime adapter supplies them.
+
+See [Capability mitigation contract](docs/CAPABILITY-MITIGATION.md) for status meanings and the success criteria.
+
 ## v0.2: Deep Analysis, MCP, plugins, 17 tools
 
 **Deep Analysis (second wave).** Give AVRONE a question plus an answer that

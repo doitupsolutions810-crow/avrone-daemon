@@ -59,6 +59,11 @@ class AgentNode:
     runtime_status: str = "profile_only"
     runtime_summary: str = "Agent profile registered; separate worker, systemd and MCP adapters are not attached."
     runtime_capabilities: Dict[str, str] = field(default_factory=dict)
+    systemd_status: str = "adapter_required"
+    shell_status: str = "docker_adapter_required"
+    network_status: str = "disabled"
+    mcp_status: str = "not_started"
+    recoveries: int = 0
 
     def think(self, thought: str):
         entry = {"t": time.time(), "thought": thought}

@@ -221,6 +221,7 @@ def test_quick_session_smoke_is_bounded_and_never_claims_shell_when_blocked(tmp_
     runner, result = asyncio.run(_run())
     assert result["node_count"] >= 4
     assert result["edge_cases_injected"] >= 1
+    assert result["shell_audit_entries"] >= 1
     assert "duration_s" in result
     assert result["shell_capability"]["host_fallback"] == "denied"
     assert result["runtime_summary"]["systemd_per_agent"] == "unsupported_in_current_runtime"

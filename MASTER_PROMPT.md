@@ -113,7 +113,7 @@ Avrone/
 │   ├── trial_contract.py        Versioned, bounded trial identity contract for cross-system evidence.
 │   ├── trial_receiver.py        Durable, idempotent receiver for authenticated AVRONE trial envelopes.
 │   ├── trinity.py               Trinity Core: the daemon kernel that orchestrates agents.
-├── skills/                 # 33 agent skills, one SKILL.md each
+├── skills/                 # 34 agent skills, one SKILL.md each
 ├── tests/                  # 446 test files, offline by default
 ├── tools/
 │   ├── agent_robust_fuzz.py

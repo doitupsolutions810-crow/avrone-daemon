@@ -31,14 +31,7 @@ EDGE_CASES = [
     {"id": "timeout_cmd", "kind": "shell",
      "action": lambda sg, n: sg.execute(n, "sleep 120", timeout=3)},
     {"id": "concurrent_write", "kind": "shell",
-     "action": lambda sg, n: sg.execute(n, "python3 -c '
-import threading
-open(\"/tmp/avrone-lattice/concurrent.txt\",\"w\").write(\"\")
-def w(i): open(\"/tmp/avrone-lattice/concurrent.txt\",\"a\").write(str(i))
-[threading.Thread(target=w,args=(i,)).start() for i in range(20)]
-time.sleep(1)
-print(open(\"/tmp/avrone-lattice/concurrent.txt\").read())
-'")},
+     "action": lambda sg, n: sg.execute(n, "rm -f /tmp/avrone-lattice/concurrent.txt; for i in $(seq 1 20); do (echo $i >> /tmp/avrone-lattice/concurrent.txt) & done; wait; echo LINES=$(wc -l < /tmp/avrone-lattice/concurrent.txt)")},
     {"id": "git_probe", "kind": "shell",
      "action": lambda sg, n: sg.execute(n, "git --version")},
     {"id": "find_probe", "kind": "shell",

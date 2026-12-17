@@ -155,8 +155,11 @@ def test_docker_executor_refuses_parent_or_sibling_mount(monkeypatch, tmp_path):
     monkeypatch.setattr(shell_gateway.subprocess, "run", fake_run)
     executor = DockerCommandExecutor(base_dir=base)
     assert not executor.execute("id", workdir=base).allowed
-    assert not executor.execute("id", workdir=second).allowed if False else True
-    # Only a direct child is accepted, and the selected child must exist as a real directory.
+    nested = first / "nested"
+    nested.mkdir()
+    assert not executor.execute("id", workdir=nested).allowed
+    # Only a direct child is accepted; the ShellGateway's resolver binds each agent
+    # identity to its own home so one name cannot mount a sibling's directory.
     outsider = tmp_path / "outside"
     outsider.mkdir()
     assert not executor.execute("id", workdir=outsider).allowed
@@ -257,3 +260,22 @@ def test_agent_factory_merges_legacy_instructions_and_explicit_tool_overrides():
     assert provisioner.kwargs["skills"] == ["web_search", "scrape_url"]
     assert provisioner.kwargs["tools"] == ["web_search", "github_search"]
     assert len(factory.created) == 1
+
+
+def test_shell_gateway_binds_agent_identity_to_its_own_workspace(tmp_path):
+    base = tmp_path / "agents"
+    base.mkdir(mode=0o700)
+    atlas = base / "atlas"
+    forge = base / "forge"
+    atlas.mkdir(mode=0o700)
+    forge.mkdir(mode=0o700)
+    executor = FakeSandboxExecutor()
+    sg = ShellGateway(
+        workdir=base,
+        executor=executor,
+        workdir_resolver=lambda name: {"Atlas": atlas, "Forge": forge}.get(name),
+    )
+    assert sg.execute("Atlas", "python3 -c 'print(42)'").allowed
+    assert executor.calls[-1][1] == atlas
+    assert sg.execute("Unknown", "python3 -c 'print(42)'").allowed is False
+    assert executor.calls[-1][1] == atlas

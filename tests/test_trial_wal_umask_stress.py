@@ -227,3 +227,51 @@ def test_trusted_legacy_wal_database_and_sidecars_are_private_before_sqlite_conn
         )
     finally:
         holder.close()
+
+
+
+def test_preconnect_sidecar_normalizer_retries_a_changed_sqlite_sidecar(tmp_path, monkeypatch):
+    """A changing SQLite sidecar is re-sampled; it is not misclassified as a stable hardlink."""
+    directory = tmp_path / "private"
+    directory.mkdir(mode=0o700)
+    path = directory / "trials.sqlite3"
+    store = TrialStore(path)
+    sidecar = Path(str(path) + "-wal")
+    sidecar.write_bytes(b"sqlite-wal-placeholder")
+    sidecar.chmod(0o644)
+    database_identity = store._assert_database_file()
+
+    original_lstat = Path.lstat
+    sidecar_samples = 0
+
+    def lstat_with_one_transient_link_count(self):
+        nonlocal sidecar_samples
+        info = original_lstat(self)
+        if self == sidecar:
+            sidecar_samples += 1
+            if sidecar_samples == 1:
+                values = list(info)
+                values[3] = 2  # transient observation while SQLite replaces a sidecar
+                return os.stat_result(values)
+        return info
+
+    monkeypatch.setattr(Path, "lstat", lstat_with_one_transient_link_count)
+    store._make_storage_private_before_sqlite(database_identity)
+
+    assert sidecar_samples >= 3
+    assert stat.S_IMODE(original_lstat(sidecar).st_mode) == 0o600
+
+
+def test_preconnect_sidecar_normalizer_still_rejects_a_stable_hardlink(tmp_path):
+    directory = tmp_path / "private"
+    directory.mkdir(mode=0o700)
+    path = directory / "trials.sqlite3"
+    store = TrialStore(path)
+    sidecar = Path(str(path) + "-wal")
+    sidecar.write_bytes(b"sqlite-wal-placeholder")
+    sidecar.chmod(0o600)
+    hardlink = Path(str(sidecar) + ".hardlink")
+    os.link(sidecar, hardlink)
+
+    with pytest.raises(TrialStoreError, match="regular single-link file"):
+        store._make_storage_private_before_sqlite(store._assert_database_file())

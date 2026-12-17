@@ -511,3 +511,14 @@ def test_capabilities_endpoint_reports_mitigations_without_secrets(client):
     serialized = json.dumps(payload)
     assert "AVRONE_ADMIN_TOKEN" not in serialized
     assert "OPENAI_API_KEY" not in serialized
+
+
+def test_static_console_exposes_live_capability_mitigation_panel():
+    from avrone.server import STATIC
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'data-p="caps"' in html
+    assert 'id="capstatus"' in html
+    assert "fetch('/api/capabilities'" in html
+    assert "Success criteria:" in html
+    assert "Mitigation:" in html
+    assert "caprefresh" in html

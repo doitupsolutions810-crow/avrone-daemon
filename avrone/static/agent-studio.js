@@ -1,7 +1,7 @@
 (function () {
 "use strict";
 var $ = function (s) { return document.querySelector(s); };
-const agents = Object.create(null);
+const agents = window.AVRONE_AGENT_INDEX || Object.create(null);
 var state = { profiles: [], baseSets: {}, profileId: "", editingProfileId: "", threadId: "",
   busy: false, voiceMode: false, speaking: false, recognition: null,
   voiceStatus: { elevenlabs: false }, notifications: false, activeAudio: null, eventSocket: null };

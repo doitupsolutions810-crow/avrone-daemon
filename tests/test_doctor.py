@@ -326,9 +326,17 @@ def test_llm_key_and_cleartext(tmp_path):
 
 
 def test_strict_turns_warnings_into_not_ok(tmp_path):
-    s = _settings(tmp_path, runner="local")
-    assert d.run_doctor(s, env=_safe_env(), which=_nodocker, sockets=())["ok"]
-    rep = d.run_doctor(s, env=_safe_env(), which=_nodocker, sockets=(), strict=True)
+    # Fail-closed host execution removed the old incidental sandbox warning.
+    # Introduce a deterministic non-blocking transport warning instead.
+    s = _settings(
+        tmp_path, runner="local", llm_mode="live", llm_api_key="k" * 20,
+        llm_base_url="http://remote.example/v1",
+    )
+    env = _safe_env()
+    normal = d.run_doctor(s, env=env, which=_nodocker, sockets=())
+    assert normal["ok"] and normal["status"] == "warn"
+    assert "llm.transport" in _by_name(normal)
+    rep = d.run_doctor(s, env=env, which=_nodocker, sockets=(), strict=True)
     assert rep["status"] == "warn" and not rep["ok"]
     assert "[strict]" in d.format_report(rep)
 

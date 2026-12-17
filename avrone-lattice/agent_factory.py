@@ -74,14 +74,27 @@ class AgentFactory:
         return node
 
     def spawn_child(self, parent_name: str, child_name: str, role: str,
-                    custom_instructions: str = "") -> Optional[AgentNode]:
+                    custom_instructions: str = "",
+                    delegated_tools: List[str] | None = None) -> Optional[AgentNode]:
         parent = next((n for n in self.monitor.nodes.values() if n.name == parent_name), None)
         if not parent:
             return None
-        child = self.create(name=child_name, role=role,
-                            custom_instructions=custom_instructions,
-                            parent_id=parent.agent_id)
-        parent.think(f"spawned child {child_name} ({child.agent_id}) as {role}")
+        preset = ROLE_PRESETS.get(role, ROLE_PRESETS["researcher"])
+        requested = list(delegated_tools) if delegated_tools is not None else list(preset["tools"])
+        parent_grants = set(parent.tools)
+        granted = [tool for tool in requested if tool in parent_grants]
+        withheld = sorted(set(requested) - set(granted))
+        child = self.create(
+            name=child_name,
+            role=role,
+            custom_instructions=custom_instructions,
+            parent_id=parent.agent_id,
+            tools=granted,
+        )
+        parent.think(
+            f"spawned child {child_name} ({child.agent_id}) as {role}; "
+            f"delegated {len(granted)} tool(s), withheld {len(withheld)} unavailable grant(s)"
+        )
         return child
 
     def list_agents(self) -> List[Dict[str, Any]]:
@@ -95,6 +108,8 @@ class AgentFactory:
                  "network_status": n.network_status,
                  "mcp_status": n.mcp_status,
                  "workdir": n.workdir,
+                 "skills": n.skills,
+                 "tools": n.tools,
                  "fixes_applied": n.fixes_applied,
                  "recoveries": n.recoveries,
                  "parent": n.parent_id, "children": n.children}

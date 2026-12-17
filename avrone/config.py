@@ -205,6 +205,8 @@ class Settings:
     runner: str = field(default_factory=_env("AVRONE_RUNNER", "auto"))  # auto | docker | local
     docker_image: str = field(default_factory=_env("AVRONE_DOCKER_IMAGE", "python:3.12-slim"))
     allow_network: bool = field(default_factory=_bool("AVRONE_ALLOW_NETWORK", True))
+    # Direct egress from agent Docker homes is separate from server-side research.
+    agent_allow_network: bool = field(default_factory=_bool("AVRONE_AGENT_ALLOW_NETWORK", False))
     command_timeout: int = field(default_factory=_int("AVRONE_COMMAND_TIMEOUT", 120))
 
     # --- Access control ---

@@ -87,5 +87,9 @@ class AgentFactory:
     def list_agents(self) -> List[Dict[str, Any]]:
         return [{"name": n.name, "role": n.role, "id": n.agent_id,
                  "state": n.state.value, "eurekas": n.eureka_count,
+                 "runtime_status": n.runtime_status,
+                 "runtime_summary": n.runtime_summary,
+                 "runtime_capabilities": n.runtime_capabilities,
+                 "workdir": n.workdir,
                  "parent": n.parent_id, "children": n.children}
                 for n in self.monitor.nodes.values()]

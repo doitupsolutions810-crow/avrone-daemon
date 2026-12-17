@@ -1,0 +1,46 @@
+name: Live Harness Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: 'Session duration in seconds'
+        required: false
+        default: '120'
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/lattice-orchestration-20261217
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install pytest aiohttp requests
+
+      - name: Run live harness smoke test (2 min)
+        env:
+          AVRONE_GH_TOKEN: ${{ secrets.AVRONE_GH_TOKEN || ''}}
+          SESSION_DURATION: ${{ github.event.inputs.duration || '120'}}
+        run: |
+          python live_harness.py --duration $SESSION_DURATION --smoke
+
+      - name: Upload collusion log artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: collusion-log
+          path: |
+            collusion_log.json
+            snapshot.md
+            **/thinking_logs/**
+          retention-days: 14

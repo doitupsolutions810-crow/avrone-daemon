@@ -634,7 +634,9 @@ def test_register_keeps_health(tmp_path, fleet_env):
 
 def test_server_endpoint_registered():
     from avrone.server import app
-    assert AGENTPACK_PATH in {r.path for r in app.routes}
+    # Newer FastAPI versions keep included routers as deferred wrapper objects
+    # without a direct .path attribute; inspect the public OpenAPI route map.
+    assert AGENTPACK_PATH in app.openapi()["paths"]
 
 
 # ------------------------------------------------------------------ 4. tools + doctor

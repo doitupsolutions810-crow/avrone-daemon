@@ -218,8 +218,16 @@ class SessionRunner:
         fix_attempts = [a for a in audit if a.fix_attempted]
         failed_fixes = [a for a in fix_attempts if not a.auto_fixed]
         if blocked or fix_attempts:
-            node.eureka(f"LIVE caught {len(blocked)} blocked shell attempts", 
-                        {"latest": blocked[-1].cmd[:100], "reason": blocked[-1].stderr[:80]})
+            node.eureka(
+                f"LIVE shell audit: {len(blocked)} blocked, {len(fixed)} verified fixes, "
+                f"{len(failed_fixes)} failed or blocked remediation attempts",
+                {
+                    "blocked": len(blocked),
+                    "auto_fix_attempted": len(fix_attempts),
+                    "auto_fixed_verified": len(fixed),
+                    "auto_fix_failed_or_blocked": len(failed_fixes),
+                },
+            )
             self.eureka_log.append(node.discoveries[-1])
             await self.monitor.queue.send(DialogueMessage(
                 msg_id=f"m{time.time_ns()}", sender_id=node.agent_id, sender_name=node.name,
@@ -250,10 +258,16 @@ class SessionRunner:
             rec = {"edge": ec["id"], "agent": node.name, "elapsed_s": elapsed,
                    "ok": True, "result_preview": str(result)[:300]}
             if ec["kind"] == "shell" and hasattr(result, "allowed"):
-                rec["ok"] = bool(result.allowed)
-                rec["status"] = "executed" if result.allowed else "blocked"
+                rec["ok"] = bool(result.allowed and result.exit_code == 0)
+                rec["status"] = (
+                    "blocked" if not result.allowed
+                    else "passed" if result.exit_code == 0
+                    else "failed"
+                )
                 if not result.allowed:
                     rec["blocked_reason"] = str(result.stderr)[:240]
+                elif result.exit_code != 0:
+                    rec["failure_reason"] = str(result.stderr or result.stdout)[-240:]
             if ec["kind"] == "shell" and hasattr(result, "exit_code"):
                 rec["rc"] = result.exit_code
                 rec["auto_fix_attempted"] = bool(result.fix_attempted)

@@ -4,7 +4,8 @@ Wraps AgentFactory so users (or the Grok-bot bridge) can manage the lattice
 through HTTP instead of only in-process calls."""
 from __future__ import annotations
 import hmac
-import json, os, time
+import json, os, re, time
+from urllib.parse import urlsplit, urlunsplit
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -222,6 +223,138 @@ def remove_agent(name: str):
     return {"removed": name, "id": node.agent_id}
 
 
+def _safe_dialogue_payload(msg_type: Any, payload: Any) -> Dict[str, Any]:
+    """Return only bounded, operator-safe evidence fields; never expose raw agent reasoning."""
+    if not isinstance(payload, dict):
+        return {}
+    kind = getattr(msg_type, "value", str(msg_type))
+    allowed_by_kind = {
+        "knowledge": {"topic", "source", "url", "title", "repo"},
+        "finding": {"topic", "source", "url", "title", "repo", "edge", "rc_after",
+                    "blocked", "auto_fix_attempted", "auto_fixed_verified",
+                    "auto_fix_failed_or_blocked"},
+        "fix": {"edge", "rc_after"},
+        "heartbeat": {"status", "state"},
+        "task": {"task_id", "status", "summary"},
+        "question": {"question_id", "summary"},
+        "critique": {"topic", "status", "summary"},
+        "eureka": {"topic", "status", "summary", "source", "url"},
+    }
+    allowed = allowed_by_kind.get(str(kind), {"topic", "status", "summary"})
+    safe: Dict[str, Any] = {}
+    for key, value in payload.items():
+        if key not in allowed:
+            continue
+        if isinstance(value, str):
+            bounded = value[:500]
+            # Remove credential-like strings even from otherwise safe evidence fields.
+            bounded = re.sub(
+                r"(?i)(bearer\\s+)[A-Za-z0-9._~+/-]{8,}|"
+                r"(?i)(api[_-]?key|token|secret|password)\\s*[:=]\\s*[^\\s,;]+",
+                r"\\1[REDACTED]",
+                bounded,
+            )
+            if key == "url":
+                try:
+                    parsed = urlsplit(bounded)
+                    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                        continue
+                    bounded = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
+                except Exception:
+                    continue
+            elif key == "repo" and not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}", bounded):
+                continue
+            safe[key] = bounded
+        elif isinstance(value, bool):
+            safe[key] = value
+        elif isinstance(value, (int, float)):
+            safe[key] = value
+    return safe
+
+
+@app.get("/dialogue/messages")
+async def dialogue_messages(last: int = Query(default=50, ge=1, le=100)):
+    async with monitor.queue._lock:
+        messages = list(monitor.queue._history[-last:])
+    return {
+        "messages": [
+            {
+                "id": str(message.msg_id)[:120],
+                "sender_id": str(message.sender_id)[:80],
+                "sender": str(message.sender_name)[:80],
+                "recipient_id": str(message.recipient_id)[:80] if message.recipient_id else None,
+                "type": str(getattr(message.msg_type, "value", message.msg_type))[:32],
+                "timestamp": message.timestamp,
+                "replied_to": str(message.replied_to)[:120] if message.replied_to else None,
+                "acknowledged": bool(message.acknowledged),
+                "payload": _safe_dialogue_payload(message.msg_type, message.payload),
+                "reasoning_visibility": "private",
+            }
+            for message in messages
+        ],
+        "limit": last,
+        "reasoning_visibility": "private",
+    }
+
+
+@app.get("/monitor/snapshot")
+def monitor_snapshot():
+    nodes = []
+    for node in monitor.nodes.values():
+        nodes.append({
+            "id": str(node.agent_id)[:80],
+            "name": str(node.name)[:80],
+            "role": str(node.role)[:48],
+            "state": node.state.value,
+            "parent_id": str(node.parent_id)[:80] if node.parent_id else None,
+            "children": [str(child)[:80] for child in node.children[:100]],
+            "tool_grants": [str(tool)[:80] for tool in node.tools[:100]],
+            "runtime_status": str(node.runtime_status)[:80],
+            "runtime_summary": str(node.runtime_summary)[:300],
+            "runtime_capabilities": {
+                str(key)[:64]: str(value)[:120]
+                for key, value in list(node.runtime_capabilities.items())[:32]
+            },
+            "edge_cases_tested": max(0, int(node.edge_cases_tested)),
+            "fixes_applied": max(0, int(node.fixes_applied)),
+            "recoveries": max(0, int(node.recoveries)),
+            "eurekas": max(0, int(node.eureka_count)),
+            "messages_sent": max(0, int(node.messages_sent)),
+            "messages_received": max(0, int(node.messages_received)),
+            "reasoning_visibility": "private",
+        })
+    events = []
+    for event in list(monitor.events)[-100:]:
+        if not isinstance(event, dict):
+            continue
+        events.append({
+            "timestamp": event.get("t"),
+            "event": str(event.get("event", "event"))[:80],
+            "agent": str(event.get("agent", ""))[:80],
+            "role": str(event.get("role", ""))[:48],
+        })
+    return {
+        "uptime_s": round(max(0.0, time.time() - monitor.started), 1),
+        "node_count": len(nodes),
+        "message_count": len(monitor.queue._history),
+        "eureka_count": sum(node["eurekas"] for node in nodes),
+        "edge_cases_tested": sum(node["edge_cases_tested"] for node in nodes),
+        "fixes_applied": sum(node["fixes_applied"] for node in nodes),
+        "recoveries": sum(node["recoveries"] for node in nodes),
+        "agents": nodes,
+        "events": events,
+        "reasoning_visibility": "private",
+    }
+
+
 @app.get("/dialogue/knowledge")
-def knowledge_index():
-    return monitor.dialogue.knowledge_index if hasattr(monitor, "dialogue") else []
+async def knowledge_index():
+    async with monitor.queue._lock:
+        return {
+            "topics": {
+                str(topic)[:200]: [str(message_id)[:120] for message_id in ids[-100:]]
+                for topic, ids in list(monitor.queue._knowledge_index.items())[:100]
+            },
+            "message_count": len(monitor.queue._history),
+            "reasoning_visibility": "private",
+        }

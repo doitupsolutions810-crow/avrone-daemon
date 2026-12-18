@@ -54,6 +54,26 @@ def test_local_runner_is_reported_as_unsafe_host_execution():
     assert report["capabilities"]["agent_shell"]["status"] == "unsafe_host"
 
 
+
+def test_unsafe_host_override_is_visible_without_reclassifying_host_as_sandbox():
+    report = capability_snapshot(
+        _core("local"), env={"AVRONE_AGENT_HOST_EXECUTION": "allow"}
+    )
+    shell = report["capabilities"]["agent_shell"]
+    assert shell["status"] == "unsafe_host"
+    assert shell["evidence"]["host_execution_override"] is True
+    assert "unsafe AVRONE_AGENT_HOST_EXECUTION override is active" in shell["summary"]
+
+
+def test_unknown_host_override_value_stays_off_in_capability_evidence():
+    report = capability_snapshot(
+        _core("local"), env={"AVRONE_AGENT_HOST_EXECUTION": "enabled"}
+    )
+    shell = report["capabilities"]["agent_shell"]
+    assert shell["status"] == "unsafe_host"
+    assert shell["evidence"]["host_execution_override"] is False
+
+
 def test_disabled_shell_and_network_are_not_reported_as_available():
     report = capability_snapshot(_core("docker", shell=False, network=False), env={})
     assert report["capabilities"]["agent_shell"]["status"] == "disabled"

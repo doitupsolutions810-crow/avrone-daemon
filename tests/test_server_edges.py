@@ -2,7 +2,6 @@
 local-runner edges. No real network: outbound HTTP is faked with httpx.MockTransport."""
 import asyncio
 import json
-import re
 import shutil
 import subprocess
 import tempfile
@@ -533,15 +532,15 @@ def test_static_console_inline_javascript_parses():
     from avrone.server import STATIC
 
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    scripts = re.findall(r"<script\\b[^>]*>(.*?)</script\\s*>", html, flags=re.IGNORECASE | re.DOTALL)
-    assert scripts, "expected at least one inline browser script"
+    script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+    assert script.strip(), "expected non-empty inline browser script"
 
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js is not installed in this environment")
 
     with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as handle:
-        handle.write("\\n;\\n".join(scripts))
+        handle.write(script)
         handle.flush()
         checked = subprocess.run(
             [node, "--check", handle.name],

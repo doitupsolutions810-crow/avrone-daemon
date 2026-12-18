@@ -42,6 +42,7 @@ def capability_snapshot(core: Any, env: Mapping[str, str] | None = None) -> dict
     docker_isolate = parse_bool(env.get("AVRONE_AGENT_DOCKER_ISOLATE"), False)
     agent_container = switch_word(env.get("AVRONE_AGENT_CONTAINER"), "persistent") == "persistent"
     per_agent_isolation = runner_kind == "docker" and (docker_isolate or agent_container)
+    host_execution_override = switch_word(env.get("AVRONE_AGENT_HOST_EXECUTION"), "deny") == "allow"
 
     try:
         tools = core.tools.list()
@@ -57,7 +58,9 @@ def capability_snapshot(core: Any, env: Mapping[str, str] | None = None) -> dict
         shell_status, shell_summary = "disabled", "Agent shell execution is disabled by node policy."
     elif runner_kind != "docker":
         shell_status, shell_summary = "unsafe_host", (
-            "The active runner executes on the host; a per-agent working directory is not an isolation boundary."
+            "The active runner executes on the host; a per-agent working directory is not an isolation boundary. "
+            + ("The explicit unsafe AVRONE_AGENT_HOST_EXECUTION override is active."
+               if host_execution_override else "Agent host execution remains blocked unless an operator explicitly enables the unsafe override.")
         )
     elif per_agent_isolation:
         shell_status, shell_summary = "configured_unverified", (
@@ -133,7 +136,8 @@ def capability_snapshot(core: Any, env: Mapping[str, str] | None = None) -> dict
             "Each agent command runs in a verified restricted sandbox; an unsafe host fallback is never selected.",
             {"runner": runner_kind, "runner_requested": runner_requested,
              "agent_filesystem": agent_fs, "persistent_agent_container": agent_container,
-             "docker_command_isolation": docker_isolate},
+             "docker_command_isolation": docker_isolate,
+             "host_execution_override": host_execution_override},
         ),
         "node_sandbox": _entry(
             sandbox_status, runner_kind == "docker", sandbox_summary,

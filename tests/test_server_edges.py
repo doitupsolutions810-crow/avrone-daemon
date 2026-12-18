@@ -2,6 +2,10 @@
 local-runner edges. No real network: outbound HTTP is faked with httpx.MockTransport."""
 import asyncio
 import json
+import re
+import shutil
+import subprocess
+import tempfile
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -522,3 +526,28 @@ def test_static_console_exposes_live_capability_mitigation_panel():
     assert "Success criteria:" in html
     assert "Mitigation:" in html
     assert "caprefresh" in html
+
+
+def test_static_console_inline_javascript_parses():
+    """Catch syntax errors that string-presence checks cannot detect."""
+    from avrone.server import STATIC
+
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    scripts = re.findall(r"<script\\b[^>]*>(.*?)</script\\s*>", html, flags=re.IGNORECASE | re.DOTALL)
+    assert scripts, "expected at least one inline browser script"
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not installed in this environment")
+
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as handle:
+        handle.write("\\n;\\n".join(scripts))
+        handle.flush()
+        checked = subprocess.run(
+            [node, "--check", handle.name],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    assert checked.returncode == 0, checked.stderr

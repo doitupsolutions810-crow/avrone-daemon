@@ -25,6 +25,8 @@ class FakeRunner:
     """Runs shell for git plumbing; records every command + timeout; advances the fake clock by
     `step` seconds whenever the gate (test) command runs."""
     def __init__(self, clock=None, step=0.0):
+        # Test-only subprocess runner; conftest explicitly opts into host execution for unit tests.
+        self.kind = "local"
         self.cmds, self.clock, self.step = [], clock, step
 
     async def run(self, cmd, timeout=None):

@@ -1,0 +1,182 @@
+"""Real Docker checks for build-container workspace isolation.
+
+The ordinary unit tests validate argv construction with a fake Docker executable.
+This integration test runs an actual disposable container and verifies that only
+the proposal worktree is visible and writable from inside it.
+"""
+import asyncio
+import json
+import os
+import shutil
+import subprocess
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from avrone import agentcontainer, agentfs
+from avrone.sovereign import DockerRunner
+
+
+@pytest.mark.integration
+def test_build_container_can_see_only_its_proposal_worktree(tmp_path):
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip("Docker CLI is not installed")
+
+    try:
+        daemon = subprocess.run(
+            [docker, "info"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.skip("Docker daemon did not answer within 10 seconds")
+    if daemon.returncode != 0:
+        pytest.skip("Docker daemon is unavailable")
+
+    image = os.environ.get("AVRONE_TEST_DOCKER_IMAGE", "python:3.12-slim")
+    available = subprocess.run(
+        [docker, "image", "inspect", image],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if available.returncode != 0:
+        pytest.skip(f"required integration image is not locally available: {image}")
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    data_dir = tmp_path / "data"
+    worktree = data_dir / "evolve" / "wt-isolation-check"
+    sibling = data_dir / "evolve" / "sibling"
+    worktree.mkdir(parents=True)
+    sibling.mkdir()
+    secret = sibling / "private-marker.txt"
+    secret.write_text("must not be visible in the build container", encoding="utf-8")
+
+    probe = worktree / "probe.py"
+    probe.write_text(
+        "from pathlib import Path\n"
+        "import json\n"
+        "marker = Path('container-write.txt')\n"
+        "marker.write_text('written inside the isolated build container')\n"
+        "sibling_secret = Path('../sibling/private-marker.txt')\n"
+        "print(json.dumps({"
+        "'cwd': str(Path.cwd()), "
+        "'sibling_visible': sibling_secret.exists(), "
+        "'marker_written': marker.is_file()"
+        "}))\n",
+        encoding="utf-8",
+    )
+
+    settings = SimpleNamespace(
+        workspace=workspace,
+        data_dir=data_dir,
+        docker_image=image,
+        agent_allow_network=False,
+        command_timeout=45,
+    )
+    runner = DockerRunner(settings)
+    result = asyncio.run(
+        runner.run_build("python3 probe.py", worktree, timeout=30)
+    )
+
+    assert result.exit_code == 0, result.text()
+    lines = (result.stdout or "").strip().splitlines()
+    assert lines, result.text()
+    observed = json.loads(lines[-1])
+    assert observed["cwd"] == str(worktree.resolve())
+    assert observed["sibling_visible"] is False
+    assert observed["marker_written"] is True
+    assert (worktree / "container-write.txt").read_text(encoding="utf-8") == (
+        "written inside the isolated build container"
+    )
+    assert secret.read_text(encoding="utf-8") == (
+        "must not be visible in the build container"
+    )
+
+
+
+@pytest.mark.integration
+def test_persistent_agent_container_mounts_only_its_own_home(tmp_path):
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip("Docker CLI is not installed")
+    try:
+        daemon = subprocess.run(
+            [docker, "info"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.skip("Docker daemon did not answer within 10 seconds")
+    if daemon.returncode != 0:
+        pytest.skip("Docker daemon is unavailable")
+
+    image = os.environ.get("AVRONE_TEST_DOCKER_IMAGE", "python:3.12-slim")
+    available = subprocess.run(
+        [docker, "image", "inspect", image],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if available.returncode != 0:
+        pytest.skip(f"required integration image is not locally available: {image}")
+
+    workspace = tmp_path / "workspace"
+    alpha = agentfs.agent_dir(workspace, "alpha")
+    beta = agentfs.agent_dir(workspace, "beta")
+    (alpha / "own-marker.txt").write_text("alpha-only", encoding="utf-8")
+    (beta / "peer-marker.txt").write_text("beta-private", encoding="utf-8")
+    (workspace / "shared-secret.txt").write_text("not mounted", encoding="utf-8")
+
+    name = agentcontainer.container_name("integration-test", "alpha-" + uuid.uuid4().hex[:8])
+    argv = agentcontainer.persistent_run_argv(
+        name, alpha, image, allow_network=False, agent_id="alpha"
+    )
+    started = subprocess.run(
+        argv, capture_output=True, text=True, timeout=60, check=False
+    )
+    assert started.returncode == 0, started.stderr
+
+    probe = (
+        "from pathlib import Path; import json; "
+        "print(json.dumps({"
+        "'cwd': str(Path.cwd()), "
+        "'own_visible': Path('/agent/own-marker.txt').exists(), "
+        "'peer_visible': Path('/agent/../beta/peer-marker.txt').exists(), "
+        "'workspace_visible': Path('/workspace/shared-secret.txt').exists()"
+        "}))"
+    )
+    try:
+        inspected = subprocess.run(
+            [docker, "exec", name, "python3", "-c", probe],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        assert inspected.returncode == 0, inspected.stderr
+        observed = json.loads(inspected.stdout.strip().splitlines()[-1])
+        assert observed == {
+            "cwd": "/agent",
+            "own_visible": True,
+            "peer_visible": False,
+            "workspace_visible": False,
+        }
+    finally:
+        subprocess.run(
+            [docker, "rm", "-f", name],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )

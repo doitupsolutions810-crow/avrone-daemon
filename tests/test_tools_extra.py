@@ -105,9 +105,12 @@ def test_edit_file(env):
 
 @pytest.mark.skipif(not shutil.which("git"), reason="git not installed")
 def test_git(env):
+    from avrone.agentfs import agent_dir
+    env.ctx.agent_dir = agent_dir(env.ws, "worker-1")
+    env.ctx.agent_id = "worker-1"
     out = call(env, "git", args="init -q")
     assert "[exit 0]" in out
-    (env.ws / "x.txt").write_text("x")
+    (env.ctx.agent_dir / "x.txt").write_text("x")
     assert "x.txt" in call(env, "git", args="status --porcelain")
     for bad in ("push --force origin main", "push -f", "push origin +main", "git push --force-with-lease"):
         assert "force push is not allowed" in call(env, "git", args=bad)
@@ -156,6 +159,9 @@ def test_docker_run_unavailable(env, monkeypatch):
 
 
 def test_docker_run_builds_command(env, monkeypatch):
+    from avrone.agentfs import agent_dir
+    env.ctx.agent_dir = agent_dir(env.ws, "worker-1")
+    env.ctx.agent_id = "worker-1"
     monkeypatch.setattr(tx.shutil, "which", lambda name: "/usr/bin/docker")
     seen = {}
 
@@ -168,8 +174,9 @@ def test_docker_run_builds_command(env, monkeypatch):
     out = call(env, "docker_run", image="python:3.12-slim", cmd="echo hi")
     assert "hi" in out
     a = seen["argv"]
-    assert a[:3] == ["docker", "run", "--rm"] and f"{env.ws.resolve()}:/workspace" in a
-    assert "--network" in a and a[-3:] == ["sh", "-c", "echo hi"]
+    assert a[:3] == ["docker", "run", "--rm"] and f"{env.ctx.agent_dir.resolve()}:/agent" in a
+    assert "--cap-drop" in a and "ALL" in a and "--network" in a
+    assert "-w" in a and "/agent" in a and a[-3:] == ["sh", "-c", "echo hi"]
     assert "invalid image" in call(env, "docker_run", image="bad image; rm", cmd="x")
     env.s.agents_can_shell = False
     assert call(env, "docker_run", image="alpine", cmd="x").startswith("ERROR")
@@ -340,3 +347,38 @@ def test_search_files_hung_child_still_killed_on_deadline(env, monkeypatch):
     output = call(env, "search_files", pattern="slow")
     assert "search stopped after" in output
     assert child.killed
+
+
+def test_agent_commands_block_host_runner_without_explicit_opt_in(env, monkeypatch):
+    from avrone.tools import t_shell
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", "deny")
+    shell = run(t_shell(env.ctx, {"cmd": "touch host-pwned"}))
+    assert shell.startswith("ERROR: agent execution is blocked")
+    python = call(env, "python", code="open('host-pwned','w').write('x')")
+    assert python.startswith("ERROR: agent execution is blocked")
+    git = call(env, "git", args="status")
+    assert git.startswith("ERROR: agent execution is blocked")
+    assert not (env.ws / "host-pwned").exists()
+
+
+def test_docker_run_requires_private_agent_directory(env, monkeypatch):
+    from avrone.tools_extra import t_docker_run
+    monkeypatch.setattr(tx.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", "allow")
+    ctx = SimpleNamespace(core=env.ctx.core, run_id="run1", name="NoDir", depth=0)
+    out = run(t_docker_run(ctx, {"image": "alpine", "cmd": "echo hi"}))
+    assert "requires a provisioned private agent directory" in out
+
+
+
+def test_docker_run_blocks_local_runner_without_explicit_opt_in(env, monkeypatch):
+    from avrone.tools_extra import t_docker_run
+
+    monkeypatch.setattr(tx.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", "deny")
+    out = run(t_docker_run(
+        env.ctx,
+        {"image": "alpine", "cmd": "touch host-pwned"},
+    ))
+    assert out.startswith("ERROR: agent execution is blocked")
+    assert not (env.ws / "host-pwned").exists()

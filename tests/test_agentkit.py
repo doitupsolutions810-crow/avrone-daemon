@@ -50,6 +50,7 @@ def test_skills(tmp_path):
 
 def test_env_install_policy_and_ledger(tmp_path, monkeypatch):
     c, events = ctx(tmp_path)
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", "allow")
     monkeypatch.setenv("AVRONE_SELF_CHANGES", "allow")
     assert "installed" in run(agentkit.t_env_install(c, {"package": "requests"}))
     assert run(agentkit.t_env_install(c, {"package": "x; rm -rf /"})).startswith("ERROR")
@@ -77,3 +78,12 @@ def test_install_dedupe_and_weak_lead(tmp_path, monkeypatch):
     from avrone.trinity import _weak_lead
     assert _weak_lead("I'll inspect the image and decode it directly.", "x" * 5000)
     assert not _weak_lead("The QR decodes to " + "data " * 100, "x" * 5000)
+
+
+def test_env_install_refuses_host_runner_by_default(tmp_path, monkeypatch):
+    c, _ = ctx(tmp_path)
+    monkeypatch.setenv("AVRONE_SELF_CHANGES", "allow")
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", "deny")
+    out = run(agentkit.t_env_install(c, {"package": "requests"}))
+    assert out.startswith("ERROR: agent execution is blocked")
+    assert c.core.runner.cmds == []

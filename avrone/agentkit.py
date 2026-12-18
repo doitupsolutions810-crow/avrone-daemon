@@ -509,6 +509,10 @@ def _installed_before(ctx: "AgentContext", mgr: str, pkg: str) -> str | None:
 
 
 async def _do_install(ctx: "AgentContext", mgr: str, pkg: str) -> str:
+    from .agentexec import agent_execution_block_reason
+    blocked = agent_execution_block_reason(ctx)
+    if blocked:
+        return blocked
     if mgr == "pip":
         cmd = f"python3 -m pip install -q {pkg} 2>&1 | tail -n 3"
     elif mgr == "apt":
@@ -516,10 +520,11 @@ async def _do_install(ctx: "AgentContext", mgr: str, pkg: str) -> str:
                f"(sudo -n apt-get update -q && sudo -n apt-get install -y -q {pkg})) 2>&1 | tail -n 3")
     else:
         return "ERROR: manager must be pip or apt"
-    res = await ctx.core.runner.run(cmd, timeout=600)
+    kwargs = {"cwd": Path(ctx.agent_dir)} if getattr(ctx, "agent_dir", None) is not None else {}
+    res = await ctx.core.runner.run(cmd, timeout=600, **kwargs)
     check = await ctx.core.runner.run(
         f"python3 -m pip show {pkg.split('==')[0]} >/dev/null 2>&1" if mgr == "pip" else f"dpkg -s {pkg} >/dev/null 2>&1",
-        timeout=30)
+        timeout=30, **kwargs)
     ok = check.exit_code == 0
     await asyncio.to_thread(record_change, ctx, f"{mgr} install", pkg, ok, (res.stdout or res.stderr)[-300:])
     return f"{'installed' if ok else 'FAILED'} {pkg} via {mgr} (logged to resource ledger)\n{res.text(1500)}"

@@ -221,6 +221,7 @@ def run_doctor(settings: Any = None, *, env: Mapping[str, str] | None = None,
         "recon_allowlist": f"{len(allowlist)} entr{'y' if len(allowlist) == 1 else 'ies'}" if allowlist and not recon_any
                            else ("* (any public host)" if recon_any else "(none: default-deny)"),
         "network": "on" if settings.allow_network else "off",
+        "agent_network": "on" if getattr(settings, "agent_allow_network", False) else "off",
         "shell": "on" if settings.agents_can_shell else "off",
         # round 84: the effective policy, read exactly as evolve/agentkit read it
         "self_evolve": "deny" if self_evolve_denied(env) else "allow",
@@ -228,7 +229,13 @@ def run_doctor(settings: Any = None, *, env: Mapping[str, str] | None = None,
         "abs_read": "on" if abs_read_allowed(env) else "off",
         "fleet": "on" if fleet_tok != "unset" else "off",
         "fleet_allowlist": f"{len(fleet_allow)} node(s)" if fleet_allow else "(any node)",
-        "host_shell": "on" if (settings.agents_can_shell and effective_local) else "off",
+        "host_shell": "on" if (
+            settings.agents_can_shell and effective_local
+            and switch_word(env.get("AVRONE_AGENT_HOST_EXECUTION"), "deny") == "allow"
+        ) else "off",
+        "agent_host_execution": (
+            "allow" if switch_word(env.get("AVRONE_AGENT_HOST_EXECUTION"), "deny") == "allow" else "deny"
+        ),
         # round 86: the same cleaning fleet._env does, so quoted words report what the node does
         "fleet_privileged": "allow" if switch_word(env.get("AVRONE_FLEET_PRIVILEGED"), "") == "allow" else "deny",
         "fleet_offload": _one_of(switch_word(env.get("AVRONE_FLEET_OFFLOAD"), "off"), ("off", "spill", "spread"), "off"),
@@ -339,6 +346,10 @@ def _insecure_combos(settings: Any, env: Mapping[str, str], toggles: dict[str, s
         if toggles["fleet"] == "on" and _cleartext_remote(env.get(name, "")):
             out.append(Check("security.fleet_transport", WARN, f"{name} is plain http:// to a remote host",
                              "HMAC gives integrity, not confidentiality: use https or a private mesh"))
+    if toggles.get("agent_network") == "on":
+        out.append(Check("security.agent_network", WARN,
+                         "agent execution containers have outbound network access; per-agent destination allowlists are not implemented",
+                         "keep AVRONE_AGENT_ALLOW_NETWORK=false and use server-side search/scraping/MCP tools, or place agent egress behind a policy-enforcing proxy"))
     if toggles["host_shell"] == "on":
         out.append(Check("security.sandbox", WARN, "agents run shell directly on this host (local runner, no sandbox)",
                          "use AVRONE_RUNNER=docker, or AVRONE_AGENTS_CAN_SHELL=false"))

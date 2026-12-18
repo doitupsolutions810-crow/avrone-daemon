@@ -121,3 +121,48 @@ def test_build_runner_refuses_paths_outside_evolve_area(tmp_path, monkeypatch):
     result = asyncio.run(runner.run_build("touch marker", outside, timeout=10))
     assert result.exit_code != 0 and "confined evolve worktree" in result.stderr
     assert called is False
+
+
+
+def test_unknown_runner_kind_is_blocked(tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path, "podman")
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", "allow")
+    reason = agent_execution_block_reason(ctx)
+    assert reason and "has no verified per-agent isolation adapter" in reason
+
+
+def test_build_runner_refuses_symlinked_worktree(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    data_dir = tmp_path / "data"
+    evolve = data_dir / "evolve"
+    real_worktree = evolve / "wt-real"
+    real_worktree.mkdir(parents=True)
+    symlinked_worktree = evolve / "wt-link"
+    try:
+        symlinked_worktree.symlink_to(real_worktree, target_is_directory=True)
+    except OSError as exc:
+        import pytest
+        pytest.skip(f"directory symlinks are unavailable: {exc}")
+
+    settings = SimpleNamespace(
+        workspace=workspace,
+        data_dir=data_dir,
+        docker_image="python:3.12-slim",
+        allow_network=False,
+        command_timeout=60,
+    )
+    runner = DockerRunner(settings)
+    called = False
+
+    async def fake_exec(*args, **kwargs):
+        nonlocal called
+        called = True
+        return CommandResult("x", 0, "", "")
+
+    monkeypatch.setattr(runner, "_exec", fake_exec)
+    result = asyncio.run(
+        runner.run_build("touch marker", symlinked_worktree, timeout=10)
+    )
+    assert result.exit_code != 0
+    assert "confined evolve worktree" in result.stderr
+    assert called is False

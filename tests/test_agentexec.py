@@ -1,5 +1,7 @@
 """Regression contracts for per-agent execution boundaries and build containers."""
 import asyncio
+
+import pytest
 from pathlib import Path
 from types import SimpleNamespace
 

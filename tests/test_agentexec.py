@@ -166,3 +166,18 @@ def test_build_runner_refuses_symlinked_worktree(tmp_path, monkeypatch):
     assert result.exit_code != 0
     assert "confined evolve worktree" in result.stderr
     assert called is False
+
+
+
+@pytest.mark.parametrize("value", ["", "true", "yes", "1", "enabled", "allow-host", "deny"])
+def test_host_execution_override_accepts_only_explicit_allow(tmp_path, monkeypatch, value):
+    ctx = _ctx(tmp_path, "local")
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", value)
+    reason = agent_execution_block_reason(ctx)
+    assert reason and "host OS identity" in reason
+
+
+def test_host_execution_override_normalizes_explicit_allow(tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path, "local")
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", '  "ALLOW"  ')
+    assert agent_execution_block_reason(ctx) is None

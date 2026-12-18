@@ -368,3 +368,17 @@ def test_docker_run_requires_private_agent_directory(env, monkeypatch):
     ctx = SimpleNamespace(core=env.ctx.core, run_id="run1", name="NoDir", depth=0)
     out = run(t_docker_run(ctx, {"image": "alpine", "cmd": "echo hi"}))
     assert "requires a provisioned private agent directory" in out
+
+
+
+def test_docker_run_blocks_local_runner_without_explicit_opt_in(env, monkeypatch):
+    from avrone.tools_extra import t_docker_run
+
+    monkeypatch.setattr(tx.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", "deny")
+    out = run(t_docker_run(
+        env.ctx,
+        {"image": "alpine", "cmd": "touch host-pwned"},
+    ))
+    assert out.startswith("ERROR: agent execution is blocked")
+    assert not (env.ws / "host-pwned").exists()

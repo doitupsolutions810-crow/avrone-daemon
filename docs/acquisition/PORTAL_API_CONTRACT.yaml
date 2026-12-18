@@ -1,0 +1,106 @@
+openapi: 3.1.0
+info:
+  title: AVRONE Acquisition and Fulfillment API
+  version: 0.1.0
+  description: Draft contract; no production host is configured.
+servers:
+  - url: https://avrone.example/api
+    description: Placeholder only
+security:
+  - bearerAuth: []
+paths:
+  /acquisition/opportunities:
+    get:
+      summary: List opportunities
+      parameters:
+        - in: query
+          name: status
+          schema: { type: string }
+        - in: query
+          name: equipment_category
+          schema: { type: string }
+      responses:
+        '200': { description: Opportunity list }
+    post:
+      summary: Create internal researched opportunity record
+      description: Does not apply, bid, or order.
+      responses:
+        '201': { description: Created }
+  /acquisition/requests:
+    post:
+      summary: Create internal equipment request
+      description: Not a supplier application.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EquipmentRequest' }
+      responses:
+        '201': { description: Created }
+  /acquisition/applications:
+    post:
+      summary: Create application draft
+      description: Draft only; submission is separate.
+      responses:
+        '201': { description: Draft created }
+  /acquisition/applications/{application_id}/submit:
+    post:
+      summary: Submit approved application
+      description: Reject unless matching, unexpired approval receipt exists.
+      responses:
+        '202': { description: Submitted with provider receipt }
+        '403': { description: Missing or mismatched approval }
+  /fulfillment/quotes:
+    post:
+      summary: Request delivery or pickup quote
+      description: Quote only; no booking/payment.
+      responses:
+        '200': { description: Quote returned }
+  /fulfillment/orders:
+    post:
+      summary: Create fulfillment order
+      description: Requires confirmed allocation, verified destination, cost approval and explicit authorization.
+      responses:
+        '202': { description: Order accepted by provider }
+        '403': { description: Approval or allocation missing }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    EquipmentRequest:
+      type: object
+      required: [requester_type, equipment_categories, fulfillment_preferences]
+      properties:
+        requester_type:
+          type: string
+          enum: [individual, partner_organization, independent_initiative]
+        equipment_categories:
+          type: array
+          items:
+            type: string
+            enum: [laptop, desktop, server, switch, router, phone, tablet, cpu, gpu, ram, ssd, peripheral, mixed_lot]
+        quantities:
+          type: object
+          additionalProperties: { type: integer, minimum: 0 }
+        fulfillment_preferences:
+          type: array
+          items: { type: string, enum: [delivery, pickup] }
+        target_region:
+          type: string
+          default: Flint, Michigan
+        individual_eligibility:
+          type: string
+          enum: [not_disclosed, user_confirmed, not_applicable]
+          default: not_disclosed
+        partner_status:
+          type: string
+          enum: [seeking, proposed, confirmed, not_applicable]
+          default: seeking
+        sensitive_documents_provided:
+          type: boolean
+          default: false
+        approval_required:
+          type: boolean
+          const: true

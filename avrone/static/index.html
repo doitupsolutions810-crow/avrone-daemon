@@ -42,6 +42,20 @@
   .tool { border-bottom:1px dashed var(--line); padding:5px 0; } .tool .src { float:right; color:var(--warn); }
   .tool .d { color:var(--dim); white-space:normal; } #extinfo { color:var(--dim); margin-bottom:8px; white-space:pre-wrap; }
   #termform { display:flex; gap:6px; margin-bottom:8px; } #termform input { flex:1; height:32px; }
+  .cap-toolbar { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; color:var(--dim); }
+  .cap-toolbar button { padding:5px 9px; font-size:11px; }
+  .cap-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; margin-bottom:10px; }
+  .cap-summary div { background:var(--panel); border:1px solid var(--line); border-radius:7px; padding:7px; text-align:center; }
+  .cap-summary b { display:block; font-size:17px; color:var(--accent); }
+  .cap-summary span { display:block; color:var(--dim); font-size:10px; }
+  .cap { border:1px solid var(--line); border-radius:8px; padding:8px; margin-bottom:7px; }
+  .cap-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px; }
+  .cap-name { font-weight:700; color:var(--text); overflow-wrap:anywhere; }
+  .cap-state { font-size:10px; border-radius:6px; padding:2px 5px; background:#252a36; color:var(--warn); white-space:nowrap; }
+  .cap.ready .cap-state,.cap.available .cap-state { color:var(--accent); }
+  .cap.unsafe_host .cap-state,.cap.unsupported .cap-state,.cap.blocked .cap-state,.cap.unavailable .cap-state { color:var(--err); }
+  .cap-summary-text,.cap-line { color:var(--dim); white-space:normal; overflow-wrap:anywhere; margin-top:4px; }
+  .cap-line b { color:var(--text); }
   @media (max-width: 800px) { main { grid-template-columns:1fr; grid-template-rows: 1fr 40vh; } #chat { border-right:0; } }
 </style>
 </head>
@@ -59,7 +73,7 @@
   </section>
   <aside>
     <div class="tabs">
-      <button data-p="hud" class="on">HUD</button><button data-p="logs">Logs</button><button data-p="tools">Tools</button><button data-p="map">Map</button><button data-p="term">Terminal</button>
+      <button data-p="hud" class="on">HUD</button><button data-p="logs">Logs</button><button data-p="tools">Tools</button><button data-p="map">Map</button><button data-p="caps">Capabilities</button><button data-p="term">Terminal</button>
     </div>
     <div class="pane on" id="hud"></div>
     <div class="pane" id="logs"></div>
@@ -68,6 +82,7 @@
       <h4>Fleet directory</h4>
       <form id="tellform"><input id="tellagent" placeholder="agent (e.g. router/edge/Builder-3)" /><input id="tellmsg" placeholder="instruction" /><button>Tell</button></form>
       <pre id="fleetdir" style="white-space:pre-wrap;font-size:11px">Needs the admin token (Terminal tab).</pre></div>
+    <div class="pane" id="caps"><div class="cap-toolbar"><span id="capmeta">Read-only runtime capability report.</span><button id="caprefresh" type="button">Refresh</button></div><div id="capstatus">Loading capability registry…</div></div>
     <div class="pane" id="term">
       <form id="termform"><input id="tok" type="password" placeholder="admin token" style="max-width:110px" /><input id="cmd" placeholder="command" /></form>
       <div id="termout"></div>
@@ -107,6 +122,37 @@ function addReport(j){
   sm.textContent = `first answer · ${(j.agents||[]).length} reviewers: ${(j.agents||[]).map(a=>a.role).join(', ')} · run ${j.run_id}`;
   const body=document.createElement('div'); body.textContent = j.first_answer||''; det.append(sm, body); d.appendChild(det);
   $('#msgs').appendChild(d); $('#msgs').scrollTop=1e9;
+}
+async function loadCapabilities(){
+  const box=$('#capstatus');
+  box.textContent='Checking the local runtime capability registry…';
+  try {
+    const response=await fetch('/api/capabilities',{headers:authh()});
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail||('HTTP '+response.status));
+    const caps=data.capabilities||{}, summary=data.summary||{};
+    $('#capmeta').textContent='Snapshot '+(data.generated_at||'')+' · '+(data.runner?.active||'unknown')+' runner';
+    box.innerHTML =
+      '<div class="cap-summary">'+
+      '<div><b>'+esc(summary.ready??0)+'</b><span>ready</span></div>'+
+      '<div><b>'+esc(summary.degraded??0)+'</b><span>partial / unverified</span></div>'+
+      '<div><b>'+esc(summary.blocked_or_unsupported??0)+'</b><span>blocked / unsupported</span></div>'+
+      '</div>'+
+      Object.entries(caps).sort(([a],[b])=>a.localeCompare(b)).map(([name,c])=>{
+        const state=String(c.status||'unknown');
+        const evidence=c.evidence&&typeof c.evidence==='object' ? Object.entries(c.evidence).map(([k,v])=>esc(k)+': '+esc(typeof v==='object'?JSON.stringify(v):v)).join(' · ') : '';
+        return '<section class="cap '+esc(state)+'">'+
+          '<div class="cap-head"><span class="cap-name">'+esc(name.replaceAll('_',' '))+'</span><span class="cap-state">'+esc(state)+'</span></div>'+
+          '<div class="cap-summary-text">'+esc(c.summary||'No summary supplied.')+'</div>'+
+          '<div class="cap-line"><b>Mitigation:</b> '+esc(c.mitigation||'No mitigation supplied.')+'</div>'+
+          '<div class="cap-line"><b>Success criteria:</b> '+esc(c.success_criteria||'No success criteria supplied.')+'</div>'+
+          (evidence?'<div class="cap-line"><b>Evidence:</b> '+evidence+'</div>':'')+
+          '</section>';
+      }).join('') || '<span style="color:var(--dim)">No capability records were returned.</span>';
+  } catch(e) {
+    $('#capmeta').textContent='Capability report unavailable';
+    box.textContent='Could not load capability report: '+String(e);
+  }
 }
 async function loadTools(){
   try {
@@ -151,6 +197,8 @@ $('#q').addEventListener('keydown', e => { if(e.key==='Enter' && !e.shiftKey){ e
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { document.querySelectorAll('.tabs button,.pane').forEach(x=>x.classList.remove('on')); b.classList.add('on'); $('#'+b.dataset.p).classList.add('on'); });
 $('#mode').onchange = () => { $('#fa').style.display = $('#mode').value==='deep' ? 'block' : 'none'; };
 document.querySelector('[data-p=tools]').addEventListener('click', loadTools);
+document.querySelector('[data-p=caps]').addEventListener('click', loadCapabilities);
+$('#caprefresh').addEventListener('click', loadCapabilities);
 $('#termform').onsubmit = async ev => { ev.preventDefault(); const cmd=$('#cmd').value; $('#cmd').value='';
   const r = await fetch('/api/terminal',{method:'POST',headers:{'Content-Type':'application/json','X-Admin-Token':$('#tok').value},body:JSON.stringify({cmd})});
   const j = await r.json(); $('#termout').textContent = (r.ok ? `$ ${j.cmd}\n${j.stdout}${j.stderr?'\n'+j.stderr:''}\n[exit ${j.exit_code}]` : 'Error: '+(j.detail||r.status)) + '\n\n' + $('#termout').textContent; };

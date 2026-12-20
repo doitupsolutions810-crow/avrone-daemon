@@ -59,6 +59,7 @@ def ws(tmp_path):
 
 
 def pool(d, t, idle=10, **kw):
+    kw.setdefault("userns_mode", "rootful")
     return C.AgentContainerPool(d, "python:3.12-slim", False, node="n", clock=lambda: t[0], idle=idle, **kw)
 
 
@@ -230,14 +231,14 @@ def test_check_image_accepts(ok):
 def test_persistent_run_argv_refuses_flag_image(tmp_path):
     with pytest.raises(ValueError):
         C.persistent_run_argv("n", tmp_path, "--privileged", False)
-    argv = C.persistent_run_argv("n", tmp_path, "alpine", False)
+    argv = C.persistent_run_argv("n", tmp_path, "alpine", False, userns_mode="rootful")
     assert argv[-3:] == ["alpine", "sleep", "infinity"] and "--privileged" not in argv
 
 
 def test_pool_with_flag_image_never_runs_docker(ws):
     async def go():
         d, t = Docker(), [0.0]
-        p = C.AgentContainerPool(d, "--privileged", False, node="n", clock=lambda: t[0], idle=10)
+        p = C.AgentContainerPool(d, "--privileged", False, node="n", clock=lambda: t[0], idle=10, userns_mode="rootful")
         with pytest.raises(ValueError):
             await p.ensure(ws / "a")
         assert d.runs() == 0 and p.homes == {}
@@ -253,7 +254,7 @@ def test_sovereign_checks_image_everywhere():
 # ---- earlier guarantees --------------------------------------------------------------------------
 
 def test_hardening_and_network_defaults(tmp_path):
-    argv = C.persistent_run_argv("n", tmp_path, "alpine", False, mem=float("nan"), cpu=float("inf"))
+    argv = C.persistent_run_argv("n", tmp_path, "alpine", False, mem=float("nan"), cpu=float("inf"), userns_mode="rootful")
     s = " ".join(argv)
     assert "--cap-drop ALL" in s and "--network none" in s and "no-new-privileges" in s
     assert "--cpus 64.0" in s and "nan" not in s
@@ -306,7 +307,7 @@ def test_mount_user_args_uses_host_directory_owner(tmp_path):
     private = tmp_path / "private"
     private.mkdir(mode=0o700)
     owner = private.stat()
-    assert C.mount_user_args(private) == ["--user", f"{owner.st_uid}:{owner.st_gid}"]
+    assert C.mount_user_args(private, "rootful") == ["--user", f"{owner.st_uid}:{owner.st_gid}"]
 
 
 def test_mount_user_args_rootless_uses_mapped_container_root(tmp_path):
@@ -331,18 +332,18 @@ def test_mount_user_args_rejects_missing_symlink_and_non_directory(tmp_path):
     file = tmp_path / "file"
     file.write_text("not a directory", encoding="utf-8")
     with pytest.raises(agentfs.AgentFSError, match="real directory"):
-        C.mount_user_args(link)
+        C.mount_user_args(link, "rootful")
     with pytest.raises(agentfs.AgentFSError, match="real directory"):
-        C.mount_user_args(file)
+        C.mount_user_args(file, "rootful")
     with pytest.raises(agentfs.AgentFSError, match="cannot be inspected"):
-        C.mount_user_args(tmp_path / "missing")
+        C.mount_user_args(tmp_path / "missing", "rootful")
 
 
 def test_persistent_run_argv_keeps_mount_private_and_uses_owner_identity(tmp_path):
     private = tmp_path / "private"
     private.mkdir(mode=0o700)
     owner = private.stat()
-    argv = C.persistent_run_argv("agent", private, "python:3.12-slim", False, agent_id="alpha")
+    argv = C.persistent_run_argv("agent", private, "python:3.12-slim", False, agent_id="alpha", userns_mode="rootful")
     assert argv[argv.index("--user") + 1] == f"{owner.st_uid}:{owner.st_gid}"
     assert argv[argv.index("-e") + 1] == "AVRONE_AGENT_DIR=/agent"
     assert "HOME=/agent" in argv

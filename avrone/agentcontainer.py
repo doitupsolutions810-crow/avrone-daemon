@@ -240,22 +240,32 @@ def exec_argv(name: str, cmd: str, timeout: float | None = None) -> list[str]:
 def inspect_argv(name: str) -> list[str]:
     # Running state, then the host dir mounted at /agent: a same-named container can belong to a
     # different workspace (two AVRONE instances on one host share node id + agent role).
-    fmt = ("{{.State.Running}}|{{range .Mounts}}{{if eq .Destination \"%s\"}}{{.Source}}{{end}}{{end}}"
+    fmt = ("{{.State.Running}}|{{range .Mounts}}{{if eq .Destination \"%s\"}}{{.Source}}{{end}}{{end}}|{{.Config.User}}"
            % agentfs.CONTAINER_AGENT_MOUNT)
     return ["docker", "inspect", "-f", fmt, name]
 
 
-def parse_inspect(stdout: Any) -> tuple[bool, str]:
-    """(running, mounted host dir or "") from inspect_argv's output. Older output (just "true")
-    reports no mount, which is accepted as before."""
-    if isinstance(stdout, (bytes, bytearray)):  # round 60: str(b"true|/x") was "b'true|/x'" = not running,
-        stdout = bytes(stdout).decode("utf-8", "replace")  # so a live home got rm -f'd and recreated
-    # split on \n only (round 73): splitlines() also broke a mount path at U+2028/U+0085/\x1c, so a
-    # live home whose dir name held one read as "mounts something else" and was refused as foreign
+def parse_inspect_details(stdout: Any) -> tuple[bool, str, str]:
+    """Return running state, /agent host source and configured container user."""
+    if isinstance(stdout, (bytes, bytearray)):
+        stdout = bytes(stdout).decode("utf-8", "replace")
+    # Split on newline only: valid POSIX paths can contain Unicode line separators.
     text = str(stdout or "").strip().split("\n")
     first = text[0] if text else ""
-    state, _, src = first.partition("|")
-    return state.strip().lower() == "true", src.strip()
+    state, sep, rest = first.partition("|")
+    if not sep:
+        return state.strip().lower() == "true", "", ""
+    src, user_sep, user = rest.rpartition("|")
+    if user_sep and (not user or re.fullmatch(r"[0-9]+:[0-9]+", user)):
+        return state.strip().lower() == "true", src.strip(), user.strip()
+    # Compatibility with legacy output and source paths containing a literal pipe.
+    return state.strip().lower() == "true", rest.strip(), ""
+
+
+def parse_inspect(stdout: Any) -> tuple[bool, str]:
+    """Backward-compatible two-field view of the inspected container."""
+    running, src, _user = parse_inspect_details(stdout)
+    return running, src
 
 
 class ForeignContainer(RuntimeError):
@@ -324,6 +334,9 @@ class AgentContainerPool:
     async def ensure(self, agent_dir: Path) -> str:
         """Name of a running home container for `agent_dir`, creating it if needed."""
         d = Path(agent_dir).resolve()
+        # Verify the bind-mount identity before inspecting, removing or creating any container.
+        expected_user_args = mount_user_args(d, self.userns_mode)
+        expected_user = expected_user_args[1] if expected_user_args else ""
         name = container_name(self.node, d.name)
         await self.reap_idle(skip=name)
         async with self._lock:
@@ -337,12 +350,19 @@ class AgentContainerPool:
                 return name
             res = await self._exec(inspect_argv(name), 30)
             exists = getattr(res, "exit_code", 1) == 0
-            running, src = parse_inspect(getattr(res, "stdout", "")) if exists else (False, "")
+            running, src, configured_user = (
+                parse_inspect_details(getattr(res, "stdout", "")) if exists else (False, "", "")
+            )
             if exists and src and not _same_dir(src, d):
-                # Before: adopted (running) or rm -f'd (stopped) whatever held the name, so this
-                # agent ran with another workspace's /agent mounted, or deleted its container.
+                # Never adopt or remove a container that belongs to another workspace.
                 raise ForeignContainer(f"container {name} mounts {src!r}, not {str(d)!r}: it belongs to "
                                        f"another workspace on this host; set AVRONE_NODE_ID to tell them apart")
+            if exists and running and not src:
+                raise ForeignContainer(f"container {name} has no verifiable /agent mount")
+            if exists and running and configured_user != expected_user:
+                # A prior release may have created the same named home as root. Recreate only after
+                # its /agent source has been confirmed to be this exact private directory.
+                running = False
             if not running:
                 await self._exec(rm_argv(name), 30)  # a stopped leftover with that name; ignore errors
                 res = await self._exec(self.run_argv(d), 300)

@@ -131,9 +131,10 @@ def docker_userns_mode(security_options: Any) -> str:
 def mount_user_args(host_dir: Path, userns_mode: str = "unknown") -> list[str]:
     """Run as the bind-mounted directory owner without granting DAC-bypass capabilities.
 
-    Rootless Docker maps container UID 0 to the invoking host user, so its default user is
-    correct. Standard rootful Docker needs the host directory's numeric owner. User-namespace
-    remapping and unknown daemon modes are refused: their ID maps cannot safely be inferred here.
+    Rootless Docker maps container UID 0 to the invoking host user, so explicitly use 0:0
+    even when the image declares another USER. Standard rootful Docker uses the host directory's
+    numeric owner. User-namespace remapping and unknown daemon modes are refused because their ID
+    maps cannot safely be inferred here.
     """
     mode = str(userns_mode or "unknown").strip().lower()
     if mode not in {"rootful", "rootless"}:
@@ -149,7 +150,7 @@ def mount_user_args(host_dir: Path, userns_mode: str = "unknown") -> list[str]:
         # owned by anyone else cannot be reached without changing the mount permissions.
         if info.st_uid != os.getuid():
             raise agentfs.AgentFSError("rootless Docker cannot access a private directory owned by another UID")
-        return []
+        return ["--user", "0:0"]
     uid, gid = info.st_uid, info.st_gid
     if isinstance(uid, bool) or isinstance(gid, bool) or uid < 0 or gid < 0:
         raise agentfs.AgentFSError("private bind mount owner identity is invalid")

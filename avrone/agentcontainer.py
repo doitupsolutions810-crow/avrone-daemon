@@ -117,7 +117,8 @@ def docker_userns_mode(security_options: Any) -> str:
             security_options = json.loads(security_options)
         except (TypeError, ValueError):
             return "unknown"
-    if not isinstance(security_options, list) or not all(isinstance(x, str) for x in security_options):
+    if (not isinstance(security_options, list) or not security_options
+            or not all(isinstance(x, str) for x in security_options)):
         return "unknown"
     joined = " ".join(x.lower() for x in security_options)
     if "rootless" in joined:
@@ -362,7 +363,7 @@ class AgentContainerPool:
                 # Never adopt or remove a container that belongs to another workspace.
                 raise ForeignContainer(f"container {name} mounts {src!r}, not {str(d)!r}: it belongs to "
                                        f"another workspace on this host; set AVRONE_NODE_ID to tell them apart")
-            if exists and running and not src:
+            if exists and not src:
                 raise ForeignContainer(f"container {name} has no verifiable /agent mount")
             if exists and running and configured_user != expected_user:
                 # A prior release may have created the same named home as root. Recreate only after

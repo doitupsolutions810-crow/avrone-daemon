@@ -360,7 +360,13 @@ class AgentContainerPool:
                                            f"not {str(d)!r}")
                 if home.user != expected_user:
                     # A host-side chown or a Docker userns-mode change invalidates the cached
-                    # container identity. Recreate only this verified agent's own home.
+                    # container identity. Never kill a container while one of its commands runs.
+                    if home.active > 0:
+                        raise RuntimeError(
+                            f"agent {d.name!r} directory ownership changed while its container is active; "
+                            "retry after the running command finishes"
+                        )
+                    # Recreate only this verified agent's own idle home.
                     self.homes.pop(name, None)
                     await self._exec(rm_argv(name), 30)
                     force_recreate = True

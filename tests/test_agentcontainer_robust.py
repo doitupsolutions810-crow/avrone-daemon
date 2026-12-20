@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from avrone import agentcontainer as C
+from avrone import agentcontainer as C, agentfs
 
 
 class R:
@@ -316,7 +316,7 @@ def test_mount_user_args_rootless_uses_mapped_container_root(tmp_path):
 def test_mount_user_args_refuses_unverified_id_maps(tmp_path, mode):
     private = tmp_path / "private"
     private.mkdir()
-    with pytest.raises(Exception, match="user-namespace mode is not verified"):
+    with pytest.raises(agentfs.AgentFSError, match="user-namespace mode is not verified"):
         C.mount_user_args(private, mode)
 
 
@@ -327,11 +327,11 @@ def test_mount_user_args_rejects_missing_symlink_and_non_directory(tmp_path):
     link.symlink_to(real, target_is_directory=True)
     file = tmp_path / "file"
     file.write_text("not a directory", encoding="utf-8")
-    with pytest.raises(Exception, match="real directory"):
+    with pytest.raises(agentfs.AgentFSError, match="real directory"):
         C.mount_user_args(link)
-    with pytest.raises(Exception, match="real directory"):
+    with pytest.raises(agentfs.AgentFSError, match="real directory"):
         C.mount_user_args(file)
-    with pytest.raises(Exception, match="cannot be inspected"):
+    with pytest.raises(agentfs.AgentFSError, match="cannot be inspected"):
         C.mount_user_args(tmp_path / "missing")
 
 

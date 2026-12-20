@@ -79,6 +79,7 @@ def test_build_runner_mounts_only_the_proposal_worktree(tmp_path, monkeypatch):
         command_timeout=60,
     )
     runner = DockerRunner(settings)
+    runner.userns_mode = "rootful"
     seen = {}
 
     async def fake_exec(argv, command, timeout, cwd=None, env=None):

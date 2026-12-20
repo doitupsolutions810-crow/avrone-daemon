@@ -233,6 +233,6 @@ def test_build_runner_refuses_remapped_or_unknown_userns_before_docker(tmp_path,
     monkeypatch.setattr(runner, "_exec", fake_exec)
     result = asyncio.run(runner.run_build("touch marker", worktree, timeout=10))
     assert result.exit_code != 0
-    assert "user-namespace mode is not verified" in result.stderr
+    assert "invalid build worktree (AgentFSError)" in result.stderr
     assert called is False
 

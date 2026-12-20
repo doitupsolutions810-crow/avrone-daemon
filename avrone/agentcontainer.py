@@ -128,7 +128,7 @@ def docker_userns_mode(security_options: Any) -> str:
     return "rootful"
 
 
-def mount_user_args(host_dir: Path, userns_mode: str = "rootful") -> list[str]:
+def mount_user_args(host_dir: Path, userns_mode: str = "unknown") -> list[str]:
     """Run as the bind-mounted directory owner without granting DAC-bypass capabilities.
 
     Rootless Docker maps container UID 0 to the invoking host user, so its default user is
@@ -185,7 +185,7 @@ def check_image(image: Any) -> str:
 
 def persistent_run_argv(name: str, host_dir: Path, image: str, allow_network: bool,
                         mem: int | None = None, cpu: float | None = None, agent_id: str = "",
-                        userns_mode: str = "rootful") -> list[str]:
+                        userns_mode: str = "unknown") -> list[str]:
     """`docker run -d` for a long-lived agent home: ONLY the agent dir is mounted, at /agent."""
     image = check_image(image)
     mnt = agentfs.CONTAINER_AGENT_MOUNT
@@ -313,7 +313,7 @@ class AgentContainerPool:
 
     def __init__(self, exec_fn: Exec, image: str, allow_network: bool, node: str | None = None,
                  clock: Callable[[], float] = time.monotonic, idle: float | None = None,
-                 userns_mode: str = "rootful"):
+                 userns_mode: str = "unknown"):
         self._exec = exec_fn
         self.image = image
         self.allow_network = allow_network

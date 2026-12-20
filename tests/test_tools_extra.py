@@ -382,3 +382,66 @@ def test_docker_run_blocks_local_runner_without_explicit_opt_in(env, monkeypatch
     ))
     assert out.startswith("ERROR: agent execution is blocked")
     assert not (env.ws / "host-pwned").exists()
+
+def test_docker_run_applies_private_mount_owner_and_home(env, monkeypatch):
+    from avrone import agentfs
+    from avrone.tools_extra import t_docker_run
+
+    monkeypatch.setattr(tx.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", "deny")
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "persistent")
+    monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", "0")
+    agent_dir = agentfs.agent_dir(env.ws, "nested-docker")
+    ctx = env.ctx
+    ctx.agent_dir = agent_dir
+    seen = {}
+
+    async def fake_exec(argv, command, timeout):
+        seen["argv"] = list(argv)
+        return CommandResult(command, 0, "ok", "")
+
+    runner = SimpleNamespace(
+        kind="docker", workspace=env.ws, userns_mode="rootful", _exec=fake_exec
+    )
+    ctx.core.runner = runner
+    env.s.allow_network = False
+    out = run(t_docker_run(ctx, {"image": "alpine", "cmd": "echo hi"}))
+    assert out == "ok"
+    argv = seen["argv"]
+    owner = agent_dir.stat()
+    assert argv[argv.index("--user") + 1] == f"{owner.st_uid}:{owner.st_gid}"
+    assert "-v" in argv and f"{agent_dir.resolve()}:/agent" in argv
+    assert "-e" in argv and "HOME=/agent" in argv
+    assert "AVRONE_AGENT_DIR=/agent" in argv
+    assert "--cap-drop" in argv and argv[argv.index("--cap-drop") + 1] == "ALL"
+    assert "--network" in argv and argv[argv.index("--network") + 1] == "none"
+    assert str(env.ws.resolve()) not in " ".join(
+        x for x in argv if x != f"{agent_dir.resolve()}:/agent"
+    )
+
+
+def test_docker_run_refuses_unknown_userns_before_invoking_docker(env, monkeypatch):
+    from avrone import agentfs
+    from avrone.tools_extra import t_docker_run
+
+    monkeypatch.setattr(tx.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", "deny")
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "persistent")
+    monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", "0")
+    ctx = env.ctx
+    ctx.agent_dir = agentfs.agent_dir(env.ws, "unknown-userns")
+    called = False
+
+    async def fake_exec(*args, **kwargs):
+        nonlocal called
+        called = True
+        return CommandResult("unused", 0, "", "")
+
+    ctx.core.runner = SimpleNamespace(
+        kind="docker", workspace=env.ws, userns_mode="unknown", _exec=fake_exec
+    )
+    out = run(t_docker_run(ctx, {"image": "alpine", "cmd": "echo must-not-run"}))
+    assert out.startswith("ERROR: invalid isolated docker_run configuration:")
+    assert "user-namespace mode is not verified" in out
+    assert called is False
+

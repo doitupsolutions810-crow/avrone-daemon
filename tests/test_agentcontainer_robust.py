@@ -313,7 +313,7 @@ def test_mount_user_args_uses_host_directory_owner(tmp_path):
 def test_mount_user_args_rootless_uses_mapped_container_root(tmp_path):
     private = tmp_path / "private"
     private.mkdir(mode=0o700)
-    assert C.mount_user_args(private, "rootless") == []
+    assert C.mount_user_args(private, "rootless") == ["--user", "0:0"]
 
 
 @pytest.mark.parametrize("mode", ["unknown", "remapped", "", None])

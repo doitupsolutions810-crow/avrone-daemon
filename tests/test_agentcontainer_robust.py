@@ -413,3 +413,11 @@ def test_cached_home_is_recreated_when_private_directory_owner_changes(ws, monke
         assert d.rms(name) == 2  # initial absent-container cleanup plus identity-change cleanup
     asyncio.run(go())
 
+def test_mount_user_args_rootless_refuses_directory_owned_by_another_uid(tmp_path, monkeypatch):
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    owner = private.stat()
+    monkeypatch.setattr(C.os, "getuid", lambda: owner.st_uid + 1)
+    with pytest.raises(agentfs.AgentFSError, match="owned by another UID"):
+        C.mount_user_args(private, "rootless")
+

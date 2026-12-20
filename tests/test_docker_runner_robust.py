@@ -376,7 +376,7 @@ def test_rootless_docker_maps_default_container_root_to_agent_owner(tmp_path, fa
     assert result.exit_code == 0 and result.stdout == "rootless-ok\\n"
     assert runner.userns_mode == "rootless"
     home_run = next(line for line in fake.log() if line.startswith("run -d --name avrone-agent-"))
-    assert "--user" not in home_run
+    assert "--user 0:0" in home_run
 
 
 @pytest.mark.parametrize("userns", ["remapped", "broken"])

@@ -281,3 +281,70 @@ def test_settings_default_direct_agent_egress_off(monkeypatch):
     monkeypatch.delenv("AVRONE_AGENT_ALLOW_NETWORK", raising=False)
     from avrone.config import Settings
     assert Settings().agent_allow_network is False
+
+# ---- private bind-mount identity and Docker user namespaces ---------------------------------------
+
+@pytest.mark.parametrize(
+    "options,want",
+    [
+        ('["name=seccomp,profile=builtin","name=cgroupns"]', "rootful"),
+        ('["name=rootless","name=seccomp"]', "rootless"),
+        ('["name=userns","name=seccomp"]', "remapped"),
+        ("not-json", "unknown"),
+        ('{"not":"a list"}', "unknown"),
+        ("[]", "rootful"),
+    ],
+)
+def test_docker_userns_mode_classifies_without_guessing(options, want):
+    assert C.docker_userns_mode(options) == want
+
+
+def test_mount_user_args_uses_host_directory_owner(tmp_path):
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    owner = private.stat()
+    assert C.mount_user_args(private) == ["--user", f"{owner.st_uid}:{owner.st_gid}"]
+
+
+def test_mount_user_args_rootless_uses_mapped_container_root(tmp_path):
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    assert C.mount_user_args(private, "rootless") == []
+
+
+@pytest.mark.parametrize("mode", ["unknown", "remapped", "", None])
+def test_mount_user_args_refuses_unverified_id_maps(tmp_path, mode):
+    private = tmp_path / "private"
+    private.mkdir()
+    with pytest.raises(Exception, match="user-namespace mode is not verified"):
+        C.mount_user_args(private, mode)
+
+
+def test_mount_user_args_rejects_missing_symlink_and_non_directory(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    file = tmp_path / "file"
+    file.write_text("not a directory", encoding="utf-8")
+    with pytest.raises(Exception, match="real directory"):
+        C.mount_user_args(link)
+    with pytest.raises(Exception, match="real directory"):
+        C.mount_user_args(file)
+    with pytest.raises(Exception, match="cannot be inspected"):
+        C.mount_user_args(tmp_path / "missing")
+
+
+def test_persistent_run_argv_keeps_mount_private_and_uses_owner_identity(tmp_path):
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    owner = private.stat()
+    argv = C.persistent_run_argv("agent", private, "python:3.12-slim", False, agent_id="alpha")
+    assert argv[argv.index("--user") + 1] == f"{owner.st_uid}:{owner.st_gid}"
+    assert argv[argv.index("-e") + 1] == "AVRONE_AGENT_DIR=/agent"
+    assert "HOME=/agent" in argv
+    assert "--cap-drop" in argv and argv[argv.index("--cap-drop") + 1] == "ALL"
+    assert "--network" in argv and argv[argv.index("--network") + 1] == "none"
+    mounts = [item for item in argv if item.endswith(":/agent") or "target=/agent" in item]
+    assert len(mounts) == 1
+\n

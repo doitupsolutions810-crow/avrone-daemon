@@ -95,6 +95,9 @@ def test_build_runner_mounts_only_the_proposal_worktree(tmp_path, monkeypatch):
     assert "--security-opt" in argv and "no-new-privileges" in argv
     assert "--read-only" in argv and "--tmpfs" in argv
     assert "--network" in argv and "none" in argv
+    owner = worktree.stat()
+    assert argv[argv.index("--user") + 1] == f"{owner.st_uid}:{owner.st_gid}"
+    assert "HOME=/tmp" in argv
     assert str(workspace.resolve()) not in " ".join(argv)
 
 
@@ -183,3 +186,53 @@ def test_host_execution_override_normalizes_explicit_allow(tmp_path, monkeypatch
     ctx = _ctx(tmp_path, "local")
     monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", '  "ALLOW"  ')
     assert agent_execution_block_reason(ctx) is None
+
+def test_build_runner_rootless_uses_default_mapped_uid(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    data_dir = tmp_path / "data"
+    worktree = data_dir / "evolve" / "wt-rootless"
+    worktree.mkdir(parents=True)
+    settings = SimpleNamespace(
+        workspace=workspace, data_dir=data_dir, docker_image="python:3.12-slim",
+        allow_network=False, command_timeout=60,
+    )
+    runner = DockerRunner(settings)
+    runner.userns_mode = "rootless"
+    seen = {}
+
+    async def fake_exec(argv, command, timeout, cwd=None, env=None):
+        seen["argv"] = argv
+        return CommandResult(command, 0, "ok", "")
+
+    monkeypatch.setattr(runner, "_exec", fake_exec)
+    result = asyncio.run(runner.run_build("python -m pytest -q", worktree, timeout=10))
+    assert result.exit_code == 0
+    argv = seen["argv"]
+    assert "--user" not in argv
+    assert "HOME=/tmp" in argv
+
+
+def test_build_runner_refuses_remapped_or_unknown_userns_before_docker(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    data_dir = tmp_path / "data"
+    worktree = data_dir / "evolve" / "wt-unmapped"
+    worktree.mkdir(parents=True)
+    settings = SimpleNamespace(
+        workspace=workspace, data_dir=data_dir, docker_image="python:3.12-slim",
+        allow_network=False, command_timeout=60,
+    )
+    runner = DockerRunner(settings)
+    runner.userns_mode = "remapped"
+    called = False
+
+    async def fake_exec(*args, **kwargs):
+        nonlocal called
+        called = True
+        return CommandResult("unused", 0, "", "")
+
+    monkeypatch.setattr(runner, "_exec", fake_exec)
+    result = asyncio.run(runner.run_build("touch marker", worktree, timeout=10))
+    assert result.exit_code != 0
+    assert "user-namespace mode is not verified" in result.stderr
+    assert called is False
+

@@ -421,3 +421,24 @@ def test_mount_user_args_rootless_refuses_directory_owned_by_another_uid(tmp_pat
     with pytest.raises(agentfs.AgentFSError, match="owned by another UID"):
         C.mount_user_args(private, "rootless")
 
+def test_owner_change_never_reaps_a_busy_agent_home(ws, monkeypatch):
+    async def go():
+        d, t = Docker(), [0.0]
+        identity = {"value": "101:201"}
+        monkeypatch.setattr(C, "mount_user_args", lambda _path, _mode="rootful": ["--user", identity["value"]])
+        p = pool(d, t)
+        name = await p.ensure(ws / "a")
+        p.begin(name)
+        identity["value"] = "102:202"
+        with pytest.raises(RuntimeError, match="directory ownership changed while its container is active"):
+            await p.ensure(ws / "a")
+        assert p.homes[name].active == 1
+        assert d.users[name] == "101:201"
+        assert d.runs() == 1 and d.rms(name) == 1
+        p.end(name)
+        assert await p.ensure(ws / "a") == name
+        assert p.homes[name].user == "102:202"
+        assert d.users[name] == "102:202"
+        assert d.runs() == 2 and d.rms(name) == 2
+    asyncio.run(go())
+

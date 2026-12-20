@@ -20,6 +20,7 @@ class Docker:
     def __init__(self, inspect_bytes=False):
         self.calls: list[list[str]] = []
         self.running: dict[str, str] = {}
+        self.users: dict[str, str] = {}
         self.inspect_bytes = inspect_bytes
 
     async def __call__(self, argv, timeout):
@@ -29,15 +30,17 @@ class Docker:
             name = argv[-1]
             if name not in self.running:
                 return R(1, "", "Error: No such object")
-            out = f"true|{self.running[name]}\n"
+            out = f"true|{self.users.get(name, '')}|{self.running[name]}\n"
             return R(0, out.encode() if self.inspect_bytes else out)
         if op == "rm":
             self.running.pop(argv[-1], None)
+            self.users.pop(argv[-1], None)
             return R(0)
         if op == "run":
             name = argv[argv.index("--name") + 1]
             src = next(a for a in argv if a.endswith(":/agent") or "source=" in a)
             self.running[name] = src.rsplit(":/agent", 1)[0] if src.endswith(":/agent") else src
+            self.users[name] = argv[argv.index("--user") + 1] if "--user" in argv else ""
             return R(0, "id")
         return R(0)
 
@@ -348,3 +351,39 @@ def test_persistent_run_argv_keeps_mount_private_and_uses_owner_identity(tmp_pat
     mounts = [item for item in argv if item.endswith(":/agent") or "target=/agent" in item]
     assert len(mounts) == 1
 \n
+
+def test_parse_inspect_details_preserves_pipe_in_source_path():
+    assert C.parse_inspect_details("true|1200:1300|/tmp/private|with-pipe") == (
+        True, "/tmp/private|with-pipe", "1200:1300"
+    )
+    assert C.parse_inspect_details("true||/tmp/rootless") == (True, "/tmp/rootless", "")
+    assert C.parse_inspect_details("true|/tmp/legacy|with-pipe") == (
+        True, "/tmp/legacy|with-pipe", ""
+    )
+
+
+def test_existing_legacy_root_home_is_recreated_with_private_owner(ws):
+    async def go():
+        d, t = Docker(), [0.0]
+        name = C.container_name("n", "a")
+        d.running[name] = str((ws / "a").resolve())
+        d.users[name] = ""  # older container was created with the image's root default
+        p = pool(d, t)
+        assert await p.ensure(ws / "a") == name
+        owner = (ws / "a").stat()
+        assert d.users[name] == f"{owner.st_uid}:{owner.st_gid}"
+        assert d.runs() == 1
+        assert d.rms(name) == 1
+    asyncio.run(go())
+
+
+def test_unknown_userns_mode_refuses_before_inspect_or_container_mutation(ws):
+    async def go():
+        d, t = Docker(), [0.0]
+        p = C.AgentContainerPool(d, "python:3.12-slim", False, node="n",
+                                 clock=lambda: t[0], idle=10, userns_mode="unknown")
+        with pytest.raises(agentfs.AgentFSError, match="user-namespace mode is not verified"):
+            await p.ensure(ws / "a")
+        assert d.calls == []
+    asyncio.run(go())
+

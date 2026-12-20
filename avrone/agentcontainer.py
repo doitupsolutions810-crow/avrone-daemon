@@ -26,8 +26,10 @@ AVRONE_AGENT_DOCKER_ISOLATE=1 for an isolated container per command).
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
+import stat
 import socket
 import unicodedata
 import time
@@ -108,6 +110,47 @@ def container_name(node: str, agent_id: str) -> str:
     return f"{NAME_PREFIX}-{n}-{agentfs.sanitize_agent_id(agent_id)}"
 
 
+def docker_userns_mode(security_options: Any) -> str:
+    """Classify Docker's SecurityOptions without guessing on malformed daemon output."""
+    if isinstance(security_options, str):
+        try:
+            security_options = json.loads(security_options)
+        except (TypeError, ValueError):
+            return "unknown"
+    if not isinstance(security_options, list) or not all(isinstance(x, str) for x in security_options):
+        return "unknown"
+    joined = " ".join(x.lower() for x in security_options)
+    if "rootless" in joined:
+        return "rootless"
+    if "userns" in joined:
+        return "remapped"
+    return "rootful"
+
+
+def mount_user_args(host_dir: Path, userns_mode: str = "rootful") -> list[str]:
+    """Run as the bind-mounted directory owner without granting DAC-bypass capabilities.
+
+    Rootless Docker maps container UID 0 to the invoking host user, so its default user is
+    correct. Standard rootful Docker needs the host directory's numeric owner. User-namespace
+    remapping and unknown daemon modes are refused: their ID maps cannot safely be inferred here.
+    """
+    mode = str(userns_mode or "unknown").strip().lower()
+    if mode == "rootless":
+        return []
+    if mode != "rootful":
+        raise agentfs.AgentFSError("Docker user-namespace mode is not verified for private bind mounts")
+    try:
+        info = Path(host_dir).lstat()
+    except OSError:
+        raise agentfs.AgentFSError("private bind mount directory cannot be inspected") from None
+    if not stat.S_ISDIR(info.st_mode):
+        raise agentfs.AgentFSError("private bind mount target must be a real directory")
+    uid, gid = info.st_uid, info.st_gid
+    if isinstance(uid, bool) or isinstance(gid, bool) or uid < 0 or gid < 0:
+        raise agentfs.AgentFSError("private bind mount owner identity is invalid")
+    return ["--user", f"{uid}:{gid}"]
+
+
 def hardening_args(allow_network: bool, mem: int | None = None, cpu: float | None = None) -> list[str]:
     """Flags every agent home container runs with (no capabilities, no privilege escalation,
     bounded memory/cpu/pids, no network unless allowed)."""
@@ -136,7 +179,8 @@ def check_image(image: Any) -> str:
 
 
 def persistent_run_argv(name: str, host_dir: Path, image: str, allow_network: bool,
-                        mem: int | None = None, cpu: float | None = None, agent_id: str = "") -> list[str]:
+                        mem: int | None = None, cpu: float | None = None, agent_id: str = "",
+                        userns_mode: str = "rootful") -> list[str]:
     """`docker run -d` for a long-lived agent home: ONLY the agent dir is mounted, at /agent."""
     image = check_image(image)
     mnt = agentfs.CONTAINER_AGENT_MOUNT
@@ -145,7 +189,8 @@ def persistent_run_argv(name: str, host_dir: Path, image: str, allow_network: bo
         labels += ["--label", f"avrone.agent={agentfs.sanitize_agent_id(agent_id)}"]
     return ["docker", "run", "-d", "--name", name, *labels,
             *hardening_args(allow_network, mem, cpu),
-            *agentfs.agent_volume_args(host_dir), "-w", mnt, "-e", f"AVRONE_AGENT_DIR={mnt}",
+            *mount_user_args(host_dir, userns_mode), *agentfs.agent_volume_args(host_dir),
+            "-w", mnt, "-e", f"AVRONE_AGENT_DIR={mnt}", "-e", f"HOME={mnt}",
             image, "sleep", "infinity"]
 
 
@@ -246,11 +291,13 @@ class AgentContainerPool:
     """Lazily creates, reuses and idle-reaps one container per agent dir."""
 
     def __init__(self, exec_fn: Exec, image: str, allow_network: bool, node: str | None = None,
-                 clock: Callable[[], float] = time.monotonic, idle: float | None = None):
+                 clock: Callable[[], float] = time.monotonic, idle: float | None = None,
+                 userns_mode: str = "rootful"):
         self._exec = exec_fn
         self.image = image
         self.allow_network = allow_network
         self.node = node or local_node_id()
+        self.userns_mode = str(userns_mode or "unknown")
         self.clock = clock
         self._idle = idle
         self.homes: dict[str, _Home] = {}
@@ -272,7 +319,7 @@ class AgentContainerPool:
     def run_argv(self, agent_dir: Path) -> list[str]:
         d = Path(agent_dir).resolve()
         return persistent_run_argv(container_name(self.node, d.name), d, self.image, self.allow_network,
-                                   agent_id=d.name)
+                                   agent_id=d.name, userns_mode=self.userns_mode)
 
     async def ensure(self, agent_dir: Path) -> str:
         """Name of a running home container for `agent_dir`, creating it if needed."""

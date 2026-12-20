@@ -398,3 +398,18 @@ def test_existing_container_without_mount_provenance_is_not_removed(ws):
         assert d.rms(name) == 0 and d.runs() == 0
     asyncio.run(go())
 
+def test_cached_home_is_recreated_when_private_directory_owner_changes(ws, monkeypatch):
+    async def go():
+        d, t = Docker(), [0.0]
+        identity = {"value": "101:201"}
+        monkeypatch.setattr(C, "mount_user_args", lambda _path, _mode="rootful": ["--user", identity["value"]])
+        p = pool(d, t)
+        name = await p.ensure(ws / "a")
+        assert d.users[name] == "101:201" and p.homes[name].user == "101:201"
+        identity["value"] = "102:202"
+        assert await p.ensure(ws / "a") == name
+        assert d.users[name] == "102:202" and p.homes[name].user == "102:202"
+        assert d.runs() == 2
+        assert d.rms(name) == 2  # initial absent-container cleanup plus identity-change cleanup
+    asyncio.run(go())
+

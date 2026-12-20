@@ -2,6 +2,9 @@
 local-runner edges. No real network: outbound HTTP is faked with httpx.MockTransport."""
 import asyncio
 import json
+import shutil
+import subprocess
+import tempfile
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -492,3 +495,58 @@ def test_establish_health_check_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(sovereign.LocalRunner, "run", failing)
     with pytest.raises(RuntimeError, match="health check failed"):
         run(sovereign.establish(rsettings(tmp_path)))
+
+
+
+def test_capabilities_endpoint_reports_mitigations_without_secrets(client):
+    response = client.get("/api/capabilities")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["schema_version"] == 1
+    assert payload["mitigation_method"] == ["detect", "classify", "route", "verify", "checkpoint"]
+    caps = payload["capabilities"]
+    assert caps["systemd_per_agent"]["status"] == "unsupported"
+    assert caps["per_agent_network_egress"]["status"] == "unsupported"
+    assert caps["github_research"]["status"] == "adapter_required"
+    assert caps["agent_shell"]["mitigation"]
+    assert caps["agent_shell"]["success_criteria"]
+    # The capability view is intentionally credential-free.
+    serialized = json.dumps(payload)
+    assert "AVRONE_ADMIN_TOKEN" not in serialized
+    assert "OPENAI_API_KEY" not in serialized
+
+
+def test_static_console_exposes_live_capability_mitigation_panel():
+    from avrone.server import STATIC
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'data-p="caps"' in html
+    assert 'id="capstatus"' in html
+    assert "fetch('/api/capabilities'" in html
+    assert "Success criteria:" in html
+    assert "Mitigation:" in html
+    assert "caprefresh" in html
+
+
+def test_static_console_inline_javascript_parses():
+    """Catch syntax errors that string-presence checks cannot detect."""
+    from avrone.server import STATIC
+
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+    assert script.strip(), "expected non-empty inline browser script"
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not installed in this environment")
+
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as handle:
+        handle.write(script)
+        handle.flush()
+        checked = subprocess.run(
+            [node, "--check", handle.name],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    assert checked.returncode == 0, checked.stderr

@@ -209,7 +209,7 @@ def test_build_runner_rootless_uses_default_mapped_uid(tmp_path, monkeypatch):
     result = asyncio.run(runner.run_build("python -m pytest -q", worktree, timeout=10))
     assert result.exit_code == 0
     argv = seen["argv"]
-    assert "--user" not in argv
+    assert argv[argv.index("--user") + 1] == "0:0"
     assert "HOME=/tmp" in argv
 
 

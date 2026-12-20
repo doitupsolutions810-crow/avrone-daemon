@@ -300,6 +300,7 @@ class _Home:
     created: float = 0.0
     uses: int = 0
     active: int = 0  # commands running in it now (round 60): never reaped while > 0
+    user: str = ""  # configured numeric UID:GID (empty for rootless Docker)
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -348,14 +349,24 @@ class AgentContainerPool:
         async with self._lock:
             now = self.clock()
             home = self.homes.get(name)
+            force_recreate = False
             if home is not None:
                 if home.agent_dir != d:  # round 60: never hand one agent's home to another dir
                     raise ForeignContainer(f"container {name} is the home of {str(home.agent_dir)!r}, "
                                            f"not {str(d)!r}")
-                home.last_used, home.uses = now, home.uses + 1
-                return name
-            res = await self._exec(inspect_argv(name), 30)
-            exists = getattr(res, "exit_code", 1) == 0
+                if home.user != expected_user:
+                    # A host-side chown or a Docker userns-mode change invalidates the cached
+                    # container identity. Recreate only this verified agent's own home.
+                    self.homes.pop(name, None)
+                    await self._exec(rm_argv(name), 30)
+                    force_recreate = True
+                else:
+                    home.last_used, home.uses = now, home.uses + 1
+                    return name
+            res = (
+                None if force_recreate else await self._exec(inspect_argv(name), 30)
+            )
+            exists = not force_recreate and getattr(res, "exit_code", 1) == 0
             running, src, configured_user = (
                 parse_inspect_details(getattr(res, "stdout", "")) if exists else (False, "", "")
             )
@@ -370,14 +381,15 @@ class AgentContainerPool:
                 # its /agent source has been confirmed to be this exact private directory.
                 running = False
             if not running:
-                await self._exec(rm_argv(name), 30)  # a stopped leftover with that name; ignore errors
+                if not force_recreate:
+                    await self._exec(rm_argv(name), 30)  # a stopped leftover with that name
                 res = await self._exec(self.run_argv(d), 300)
                 if getattr(res, "exit_code", 1) != 0:
                     # round 73: raw stderr (bytes repr, ANSI, newlines) went straight into the message
                     err = textsafe.escape(" ".join(_text(getattr(res, "stderr", "")).split()))[:300]
                     raise RuntimeError(f"could not start agent container {name}: {err}")
                 self.created += 1
-            self.homes[name] = _Home(name, d, now, created=now, uses=1)
+            self.homes[name] = _Home(name, d, now, created=now, uses=1, user=expected_user)
             return name
 
     def begin(self, name: str) -> None:

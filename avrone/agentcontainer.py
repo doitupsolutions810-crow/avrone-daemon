@@ -240,7 +240,7 @@ def exec_argv(name: str, cmd: str, timeout: float | None = None) -> list[str]:
 def inspect_argv(name: str) -> list[str]:
     # Running state, then the host dir mounted at /agent: a same-named container can belong to a
     # different workspace (two AVRONE instances on one host share node id + agent role).
-    fmt = ("{{.State.Running}}|{{range .Mounts}}{{if eq .Destination \"%s\"}}{{.Source}}{{end}}{{end}}|{{.Config.User}}"
+    fmt = ("{{.State.Running}}|{{.Config.User}}|{{range .Mounts}}{{if eq .Destination \"%s\"}}{{.Source}}{{end}}{{end}}"
            % agentfs.CONTAINER_AGENT_MOUNT)
     return ["docker", "inspect", "-f", fmt, name]
 
@@ -255,10 +255,15 @@ def parse_inspect_details(stdout: Any) -> tuple[bool, str, str]:
     state, sep, rest = first.partition("|")
     if not sep:
         return state.strip().lower() == "true", "", ""
-    src, user_sep, user = rest.rpartition("|")
-    if user_sep and (not user or re.fullmatch(r"[0-9]+:[0-9]+", user)):
-        return state.strip().lower() == "true", src.strip(), user.strip()
-    # Compatibility with legacy output and source paths containing a literal pipe.
+    if rest.startswith("|"):
+        # Rootless containers use the image default user (UID 0 mapped to the daemon user).
+        return state.strip().lower() == "true", rest[1:].strip(), ""
+    if not rest.startswith("/"):
+        configured_user, user_sep, src = rest.partition("|")
+        if user_sep:
+            return state.strip().lower() == "true", src.strip(), configured_user.strip()
+    # Compatibility with legacy output: the mount source is an absolute host path and may
+    # itself contain literal pipe characters.
     return state.strip().lower() == "true", rest.strip(), ""
 
 

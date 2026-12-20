@@ -343,6 +343,7 @@ class DockerRunner(Runner):
         super().__init__(settings)
         self.container = f"avrone-env-{uuid.uuid4().hex[:8]}"
         self.agent_pool: agentcontainer.AgentContainerPool | None = None  # AVRONE_AGENT_CONTAINER=persistent
+        self.userns_mode = "rootful"  # replaced by the daemon's SecurityOptions during start()
         self.restarts = 0
         # Restart fence (round 66): N commands that hit the dead shared container at once each ran
         # `docker rm -f` + `docker run --name <same>`; later removers deleted the container an
@@ -355,10 +356,24 @@ class DockerRunner(Runner):
         if self.agent_pool is None:
             async def _run(argv: list[str], timeout: int) -> CommandResult:
                 return await self._exec(argv, " ".join(argv), timeout)
-            self.agent_pool = agentcontainer.AgentContainerPool(_run, self.s.docker_image, getattr(self.s, "agent_allow_network", False))
+            self.agent_pool = agentcontainer.AgentContainerPool(
+                _run, self.s.docker_image, getattr(self.s, "agent_allow_network", False),
+                userns_mode=self.userns_mode,
+            )
         return self.agent_pool
 
     async def start(self) -> None:
+        # Bind-mount permissions depend on Docker's UID map. Probe before creating any agent
+        # containers; unknown/remapped modes are denied by mount_user_args instead of widening
+        # host directory permissions or restoring DAC-bypass capabilities.
+        probe = await self._exec(
+            ["docker", "info", "--format", "{{json .SecurityOptions}}"],
+            "docker info security options", 30,
+        )
+        self.userns_mode = (
+            agentcontainer.docker_userns_mode(probe.stdout)
+            if getattr(probe, "exit_code", 1) == 0 else "unknown"
+        )
         self.workspace.mkdir(parents=True, exist_ok=True)
         try:
             mount = agentfs.bind_args(self.workspace, "/workspace")
@@ -395,7 +410,11 @@ class DockerRunner(Runner):
             argv = ["docker", "run", "--rm"]
             if run_name:
                 argv += ["--name", run_name]
-            argv += [*agentfs.agent_volume_args(agent_cwd), "-w", mnt, "-e", f"AVRONE_AGENT_DIR={mnt}"]
+            argv += [
+                *agentcontainer.mount_user_args(agent_cwd, self.userns_mode),
+                *agentfs.agent_volume_args(agent_cwd), "-w", mnt,
+                "-e", f"AVRONE_AGENT_DIR={mnt}", "-e", f"HOME={mnt}",
+            ]
             # same hardening as the persistent agent home (cap_drop ALL, no-new-privileges,
             # mem/cpu/pids limits, --network none unless AVRONE_ALLOW_NETWORK)
             argv += agentcontainer.hardening_args(getattr(self.s, "agent_allow_network", False))
@@ -431,6 +450,7 @@ class DockerRunner(Runner):
         argv = [
             "docker", "run", "--rm", "--name", name,
             *agentcontainer.hardening_args(getattr(self.s, "agent_allow_network", False)),
+            *agentcontainer.mount_user_args(real, self.userns_mode),
             "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m",
             *mount, "-w", str(real), "-e", "HOME=/tmp",
             "-e", f"AVRONE_AGENT_DIR={real}", image,

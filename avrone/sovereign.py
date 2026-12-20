@@ -374,6 +374,10 @@ class DockerRunner(Runner):
             agentcontainer.docker_userns_mode(probe.stdout)
             if getattr(probe, "exit_code", 1) == 0 else "unknown"
         )
+        if self.agent_pool is not None:
+            # A test/adapter may have materialized the pool before start(); never leave it
+            # using the constructor's unprobed mode after the daemon's authoritative probe.
+            self.agent_pool.userns_mode = self.userns_mode
         self.workspace.mkdir(parents=True, exist_ok=True)
         try:
             mount = agentfs.bind_args(self.workspace, "/workspace")

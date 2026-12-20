@@ -288,6 +288,7 @@ def test_docker_run_tool_removes_container_on_timeout(tmp_path, monkeypatch):
     class R:
         kind = "docker"
         workspace = tmp_path
+        userns_mode = "rootful"
 
         async def _exec(self, argv, cmd, timeout):
             calls.append(argv)

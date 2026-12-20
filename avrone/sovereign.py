@@ -343,7 +343,7 @@ class DockerRunner(Runner):
         super().__init__(settings)
         self.container = f"avrone-env-{uuid.uuid4().hex[:8]}"
         self.agent_pool: agentcontainer.AgentContainerPool | None = None  # AVRONE_AGENT_CONTAINER=persistent
-        self.userns_mode = "rootful"  # replaced by the daemon's SecurityOptions during start()
+        self.userns_mode = "unknown"  # set only by the daemon SecurityOptions probe in start()
         self.restarts = 0
         # Restart fence (round 66): N commands that hit the dead shared container at once each ran
         # `docker rm -f` + `docker run --name <same>`; later removers deleted the container an

@@ -350,7 +350,7 @@ def test_persistent_run_argv_keeps_mount_private_and_uses_owner_identity(tmp_pat
     assert "--network" in argv and argv[argv.index("--network") + 1] == "none"
     mounts = [item for item in argv if item.endswith(":/agent") or "target=/agent" in item]
     assert len(mounts) == 1
-\n
+
 
 def test_parse_inspect_details_preserves_pipe_in_source_path():
     assert C.parse_inspect_details("true|1200:1300|/tmp/private|with-pipe") == (

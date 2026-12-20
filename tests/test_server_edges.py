@@ -448,3 +448,89 @@ def test_establish_health_check_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(sovereign.LocalRunner, "run", failing)
     with pytest.raises(RuntimeError, match="health check failed"):
         run(sovereign.establish(rsettings(tmp_path)))
+
+
+def test_chat_bridge_credential_is_scoped_to_chat_only(client, monkeypatch):
+    """The service credential may start a chat, but must not unlock admin routes."""
+    from fastapi import HTTPException
+    from avrone import server
+
+    monkeypatch.setattr(server.settings, "bridge_token", "bridge-secret-32-bytes-long")
+    monkeypatch.setattr(server.settings, "admin_token", "admin-secret-32-bytes-long")
+    assert client.get("/api/status").json()["bridge_enabled"] is True
+
+    def deny_local(_request, _token):
+        raise HTTPException(403, "remote caller requires the bridge credential")
+
+    monkeypatch.setattr(server, "require_local", deny_local)
+
+    chat = client.post(
+        "/api/chat",
+        json={"message": "bridge credential smoke test", "mode": "chat"},
+        headers={"x-avrone-bridge-token": "bridge-secret-32-bytes-long"},
+    )
+    assert chat.status_code == 200, chat.text
+    assert chat.json().get("run_id")
+
+    wrong = client.post(
+        "/api/chat",
+        json={"message": "must not run", "mode": "chat"},
+        headers={"x-avrone-bridge-token": "wrong"},
+    )
+    assert wrong.status_code == 403
+
+    # The same bridge token is deliberately not accepted by admin-only APIs.
+    admin = client.get(
+        "/api/capgate",
+        headers={"x-admin-token": "bridge-secret-32-bytes-long"},
+    )
+    assert admin.status_code == 401
+
+
+def test_bridge_credential_is_disabled_when_unconfigured(client, monkeypatch):
+    from fastapi import HTTPException
+    from avrone import server
+
+    monkeypatch.setattr(server.settings, "bridge_token", "")
+
+    def deny_local(_request, _token):
+        raise HTTPException(403, "remote caller denied")
+
+    monkeypatch.setattr(server, "require_local", deny_local)
+    response = client.post(
+        "/api/chat",
+        json={"message": "must not run", "mode": "chat"},
+        headers={"x-avrone-bridge-token": "bridge-secret-32-bytes-long"},
+    )
+    assert response.status_code == 403
+
+
+def test_short_chat_bridge_token_fails_closed(client, monkeypatch):
+    from fastapi import HTTPException
+    from avrone import server
+
+    monkeypatch.setattr(server.settings, "bridge_token", "weak")
+    assert client.get("/api/status").json()["bridge_enabled"] is False
+    def deny_local(_request, _token):
+        raise HTTPException(403, "remote caller denied")
+    monkeypatch.setattr(server, "require_local", deny_local)
+
+    response = client.post(
+        "/api/chat",
+        json={"message": "must not run", "mode": "chat"},
+        headers={"x-avrone-bridge-token": "weak"},
+    )
+    assert response.status_code == 403
+
+
+def test_compose_bridge_network_is_external_and_local_port_stays_loopback():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "networks: [default, avrone-grok-bridge]" in compose
+    assert "AVRONE_PUBLISH_ADDR:-127.0.0.1" in compose
+    assert "AVRONE_BRIDGE_NETWORK:-avrone-grok-bridge" in compose
+    assert "name: ${AVRONE_BRIDGE_NETWORK:-avrone-grok-bridge}" in compose
+    assert "    external: true" in compose
+    assert "    external: true" in compose

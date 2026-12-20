@@ -4,10 +4,9 @@
 # Locked down by default; every knob below is opt-out via .env or the shell:
 #   AVRONE_PUBLISH_ADDR  host address the UI/API is published on (default 127.0.0.1;
 #                        0.0.0.0 exposes it to the LAN)
-#   AVRONE_PUBLIC_ACCESS who may start agents and read runs/events: all (compose default, safe
-#                        only because the port is published on 127.0.0.1 - inside the container
-#                        every caller comes from the bridge network), admin (X-Admin-Token
-#                        required; use this whenever AVRONE_PUBLISH_ADDR is not 127.0.0.1)
+#   AVRONE_PUBLIC_ACCESS who may start agents and read runs/events: loopback (default; local
+#                        callers only), admin (X-Admin-Token required), or all (only behind a
+#                        trusted auth proxy). Grok uses the separate chat-only bridge token.
 #   AVRONE_PUBLISH_PORT  host port (default 8710)
 #   AVRONE_UID/GID       user the server runs as (default 1000:1000, so the ./workspace and
 #                        ./data bind mounts stay owned by you; run `mkdir -p workspace data`
@@ -24,6 +23,7 @@ services:
     init: true                       # reap the subprocesses agents spawn
     user: "${AVRONE_UID:-1000}:${AVRONE_GID:-1000}"
     group_add: ["${DOCKER_GID:-999}"]
+    networks: [default, avrone-grok-bridge]
     ports: ["${AVRONE_PUBLISH_ADDR:-127.0.0.1}:${AVRONE_PUBLISH_PORT:-8710}:8710"]
     env_file: .env
     environment:
@@ -32,7 +32,7 @@ services:
       AVRONE_DATA_DIR: /srv/data           # the ./data volume, whatever .env says
       AVRONE_HOST: 0.0.0.0                 # bind inside the container; exposure is set by ports: above
       AVRONE_PORT: "8710"
-      AVRONE_PUBLIC_ACCESS: ${AVRONE_PUBLIC_ACCESS:-all}
+      AVRONE_PUBLIC_ACCESS: ${AVRONE_PUBLIC_ACCESS:-loopback}
       AVRONE_ALLOW_NETWORK: ${AVRONE_ALLOW_NETWORK:-false}
       HOME: /tmp
     volumes:
@@ -45,3 +45,8 @@ services:
     cap_drop: [ALL]                  # nothing needs caps: port 8710 > 1024, non-root user
     # cap_add: [NET_RAW]             # only if you want mtr/raw-socket traceroute in local-runner mode
     security_opt: ["no-new-privileges:true"]
+
+networks:
+  avrone-grok-bridge:
+    name: ${AVRONE_BRIDGE_NETWORK:-avrone-grok-bridge}
+    external: true

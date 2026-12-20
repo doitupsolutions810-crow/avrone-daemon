@@ -46,6 +46,12 @@ def agent_execution_block_reason(ctx: Any) -> str | None:
             f"ERROR: agent execution is blocked because the active runner {kind!r} has no verified "
             "per-agent isolation adapter."
         )
+    userns_mode = str(getattr(runner, "userns_mode", "unknown") or "unknown").strip().lower()
+    if userns_mode not in {"rootful", "rootless"}:
+        return (
+            "ERROR: agent execution is blocked because Docker user-namespace mode is not verified; "
+            "private bind mounts cannot be assigned a safe container identity."
+        )
 
     agent_dir = getattr(ctx, "agent_dir", None)
     workspace = getattr(runner, "workspace", None) or getattr(settings, "workspace", None)

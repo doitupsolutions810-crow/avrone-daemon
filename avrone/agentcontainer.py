@@ -135,9 +135,7 @@ def mount_user_args(host_dir: Path, userns_mode: str = "rootful") -> list[str]:
     remapping and unknown daemon modes are refused: their ID maps cannot safely be inferred here.
     """
     mode = str(userns_mode or "unknown").strip().lower()
-    if mode == "rootless":
-        return []
-    if mode != "rootful":
+    if mode not in {"rootful", "rootless"}:
         raise agentfs.AgentFSError("Docker user-namespace mode is not verified for private bind mounts")
     try:
         info = Path(host_dir).lstat()
@@ -145,6 +143,8 @@ def mount_user_args(host_dir: Path, userns_mode: str = "rootful") -> list[str]:
         raise agentfs.AgentFSError("private bind mount directory cannot be inspected") from None
     if not stat.S_ISDIR(info.st_mode):
         raise agentfs.AgentFSError("private bind mount target must be a real directory")
+    if mode == "rootless":
+        return []
     uid, gid = info.st_uid, info.st_gid
     if isinstance(uid, bool) or isinstance(gid, bool) or uid < 0 or gid < 0:
         raise agentfs.AgentFSError("private bind mount owner identity is invalid")

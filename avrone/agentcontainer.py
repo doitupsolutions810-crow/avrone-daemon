@@ -145,6 +145,10 @@ def mount_user_args(host_dir: Path, userns_mode: str = "rootful") -> list[str]:
     if not stat.S_ISDIR(info.st_mode):
         raise agentfs.AgentFSError("private bind mount target must be a real directory")
     if mode == "rootless":
+        # UID 0 inside rootless Docker maps to the daemon's host UID. A private directory
+        # owned by anyone else cannot be reached without changing the mount permissions.
+        if info.st_uid != os.getuid():
+            raise agentfs.AgentFSError("rootless Docker cannot access a private directory owned by another UID")
         return []
     uid, gid = info.st_uid, info.st_gid
     if isinstance(uid, bool) or isinstance(gid, bool) or uid < 0 or gid < 0:

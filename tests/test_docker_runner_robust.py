@@ -357,13 +357,16 @@ def test_agent_container_egress_is_independent_from_server_side_network(tmp_path
     monkeypatch.delenv("AVRONE_AGENT_DOCKER_ISOLATE", raising=False)
     s = _settings(tmp_path, allow_network=True, agent_allow_network=False)
     r = DockerRunner(s)
+    r.userns_mode = "rootful"  # this argv-only fixture simulates a probed rootful daemon
     home = agentfs.agent_dir(s.workspace, "isolated-net")
     blocked = r._pool().run_argv(home)
     assert "--network" in blocked and "none" in blocked
     assert s.allow_network is True  # server-side web search/scraping remains available
 
     s.agent_allow_network = True
-    allowed = DockerRunner(s)._pool().run_argv(home)
+    r_allowed = DockerRunner(s)
+    r_allowed.userns_mode = "rootful"
+    allowed = r_allowed._pool().run_argv(home)
     assert "--network" not in allowed
 
 def test_rootless_docker_maps_default_container_root_to_agent_owner(tmp_path, fake, monkeypatch):
@@ -389,4 +392,13 @@ def test_unknown_or_remapped_docker_userns_fails_closed_for_agent_mounts(tmp_pat
     with pytest.raises(agentfs.AgentFSError, match="user-namespace mode is not verified"):
         run(runner.run("echo must-not-run", cwd=directory))
     assert not any(line.startswith("run -d --name avrone-agent-") for line in fake.log())
+
+def test_pool_created_before_start_receives_probed_userns_mode(tmp_path, fake, monkeypatch):
+    monkeypatch.setenv("FAKE_DOCKER_USERNS", "rootless")
+    runner = DockerRunner(_settings(tmp_path))
+    pool = runner._pool()
+    assert pool.userns_mode == "unknown"
+    run(runner.start())
+    assert runner.userns_mode == "rootless"
+    assert pool.userns_mode == "rootless"
 

@@ -14,7 +14,7 @@ def _ctx(tmp_path: Path, kind: str = "docker"):
     workspace = tmp_path / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
     directory = agentfs.agent_dir(workspace, "alpha")
-    runner = SimpleNamespace(kind=kind, workspace=workspace)
+    runner = SimpleNamespace(kind=kind, workspace=workspace, userns_mode="rootful")
     settings = SimpleNamespace(workspace=workspace)
     return SimpleNamespace(
         core=SimpleNamespace(runner=runner, settings=settings),
@@ -235,4 +235,13 @@ def test_build_runner_refuses_remapped_or_unknown_userns_before_docker(tmp_path,
     assert result.exit_code != 0
     assert "invalid build worktree (AgentFSError)" in result.stderr
     assert called is False
+
+@pytest.mark.parametrize("mode", ["unknown", "remapped", "", None])
+def test_docker_runner_blocks_agent_commands_when_userns_is_unverified(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "persistent")
+    monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", "0")
+    ctx = _ctx(tmp_path, "docker")
+    ctx.core.runner.userns_mode = mode
+    reason = agent_execution_block_reason(ctx)
+    assert reason and "Docker user-namespace mode is not verified" in reason
 

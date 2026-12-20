@@ -189,3 +189,89 @@ def test_persistent_agent_container_mounts_only_its_own_home(tmp_path):
             timeout=20,
             check=False,
         )
+
+@pytest.mark.integration
+def test_per_command_agent_container_mounts_only_private_writable_home(tmp_path, monkeypatch):
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip("Docker CLI is not installed")
+    try:
+        daemon = subprocess.run(
+            [docker, "info"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        security = subprocess.run(
+            [docker, "info", "--format", "{{json .SecurityOptions}}"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.skip("Docker daemon did not answer within 10 seconds")
+    if daemon.returncode != 0 or security.returncode != 0:
+        pytest.skip("Docker daemon is unavailable")
+    userns_mode = agentcontainer.docker_userns_mode(security.stdout)
+    if userns_mode not in {"rootful", "rootless"}:
+        pytest.skip(f"private bind-mount ID mapping is unsupported: {userns_mode}")
+
+    image = os.environ.get("AVRONE_TEST_DOCKER_IMAGE", "python:3.12-slim")
+    available = subprocess.run(
+        [docker, "image", "inspect", image],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if available.returncode != 0:
+        pytest.skip(f"required integration image is not locally available: {image}")
+
+    workspace = tmp_path / "workspace"
+    alpha = agentfs.agent_dir(workspace, "alpha")
+    beta = agentfs.agent_dir(workspace, "beta")
+    (alpha / "own-marker.txt").write_text("alpha-only", encoding="utf-8")
+    (beta / "peer-marker.txt").write_text("beta-private", encoding="utf-8")
+    (workspace / "shared-secret.txt").write_text("not mounted", encoding="utf-8")
+
+    settings = SimpleNamespace(
+        workspace=workspace,
+        data_dir=tmp_path / "data",
+        docker_image=image,
+        agent_allow_network=False,
+        command_timeout=45,
+    )
+    runner = DockerRunner(settings)
+    runner.userns_mode = userns_mode
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")
+    monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", "1")
+    probe = (
+        "from pathlib import Path; import json, os; "
+        "Path('write-check.txt').write_text('private-write-ok'); "
+        "print(json.dumps({"
+        "'cwd': str(Path.cwd()), "
+        "'uid': os.geteuid(), 'gid': os.getegid(), "
+        "'home': os.environ.get('HOME'), "
+        "'own_visible': Path('/agent/own-marker.txt').exists(), "
+        "'peer_visible': Path('/workspace/agents/beta/peer-marker.txt').exists(), "
+        "'workspace_visible': Path('/workspace/shared-secret.txt').exists()"
+        "}))"
+    )
+    result = asyncio.run(runner.run(f"python3 -c {json.dumps(probe)}", cwd=alpha, timeout=30))
+    assert result.exit_code == 0, result.text()
+    observed = json.loads((result.stdout or "").strip().splitlines()[-1])
+    owner = alpha.stat()
+    assert observed == {
+        "cwd": "/agent",
+        "uid": owner.st_uid,
+        "gid": owner.st_gid,
+        "home": "/agent",
+        "own_visible": True,
+        "peer_visible": False,
+        "workspace_visible": False,
+    }
+    assert (alpha / "write-check.txt").read_text(encoding="utf-8") == "private-write-ok"
+    assert not (beta / "write-check.txt").exists()
+

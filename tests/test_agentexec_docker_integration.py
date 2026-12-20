@@ -37,6 +37,18 @@ def test_build_container_can_see_only_its_proposal_worktree(tmp_path):
         pytest.skip("Docker daemon did not answer within 10 seconds")
     if daemon.returncode != 0:
         pytest.skip("Docker daemon is unavailable")
+    security = subprocess.run(
+        [docker, "info", "--format", "{{json .SecurityOptions}}"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if security.returncode != 0:
+        pytest.skip("Docker daemon did not expose its SecurityOptions")
+    userns_mode = agentcontainer.docker_userns_mode(security.stdout)
+    if userns_mode not in {"rootful", "rootless"}:
+        pytest.skip(f"private bind-mount ID mapping is unsupported: {userns_mode}")
 
     image = os.environ.get("AVRONE_TEST_DOCKER_IMAGE", "python:3.12-slim")
     available = subprocess.run(
@@ -83,6 +95,7 @@ def test_build_container_can_see_only_its_proposal_worktree(tmp_path):
         command_timeout=45,
     )
     runner = DockerRunner(settings)
+    runner.userns_mode = userns_mode
     result = asyncio.run(
         runner.run_build("python3 probe.py", worktree, timeout=30)
     )
@@ -143,7 +156,8 @@ def test_persistent_agent_container_mounts_only_its_own_home(tmp_path):
 
     name = agentcontainer.container_name("integration-test", "alpha-" + uuid.uuid4().hex[:8])
     argv = agentcontainer.persistent_run_argv(
-        name, alpha, image, allow_network=False, agent_id="alpha"
+        name, alpha, image, allow_network=False, agent_id="alpha",
+        userns_mode=userns_mode,
     )
     started = subprocess.run(
         argv, capture_output=True, text=True, timeout=60, check=False

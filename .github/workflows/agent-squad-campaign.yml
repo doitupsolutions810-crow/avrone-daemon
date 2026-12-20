@@ -2,14 +2,16 @@ name: Agent squad campaign
 on:
   push:
     branches: [main]
+  pull_request:
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: agent-squad-campaign
   cancel-in-progress: false
+
 jobs:
   agent-edge:
     runs-on: ubuntu-24.04
@@ -24,47 +26,64 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]" pytest-cov pytest-randomly
       - name: Seeded order run A (seed 24601)
-        run: |
-          set +e
-          pytest -q -p randomly --randomly-seed=24601 > /tmp/edge_a.log 2>&1
-          echo $? > /tmp/edge_a.exit
+        id: seed_a
+        continue-on-error: true
+        run: pytest -q -p randomly --randomly-seed=24601 > /tmp/edge_a.log 2>&1
       - name: Seeded order run B (seed 90210)
-        run: |
-          set +e
-          pytest -q -p randomly --randomly-seed=90210 > /tmp/edge_b.log 2>&1
-          echo $? > /tmp/edge_b.exit
+        id: seed_b
+        continue-on-error: true
+        run: pytest -q -p randomly --randomly-seed=90210 > /tmp/edge_b.log 2>&1
       - name: Real-uvicorn integration marks
-        run: |
-          set +e
-          pytest -q -m integration > /tmp/edge_int.log 2>&1
-          echo $? > /tmp/edge_int.exit
-      - name: Publish agent-edge report
+        id: integration
+        continue-on-error: true
+        run: pytest -q -m integration > /tmp/edge_int.log 2>&1
+      - name: Assemble edge report
         if: always()
+        env:
+          SEED_A: ${{ steps.seed_a.outcome }}
+          SEED_B: ${{ steps.seed_b.outcome }}
+          INTEGRATION: ${{ steps.integration.outcome }}
         run: |
-          mkdir -p docs/agent-reports
+          mkdir -p report
           {
-            echo "# agent-edge report (ordering + integration edges)"
+            echo "# Agent edge report"
             echo
-            echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            echo "- seeded run A exit: $(cat /tmp/edge_a.exit), seeded run B exit: $(cat /tmp/edge_b.exit), integration exit: $(cat /tmp/edge_int.exit)"
+            echo "- workflow: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- seed 24601: $SEED_A"
+            echo "- seed 90210: $SEED_B"
+            echo "- real uvicorn integration: $INTEGRATION"
             echo
             for f in /tmp/edge_a.log /tmp/edge_b.log /tmp/edge_int.log; do
-              echo "## $(basename $f)"
-              echo '```text'
-              grep -E '^FAILED|^ERROR' "$f" 2>/dev/null || true
-              tail -n 4 "$f" 2>/dev/null || true
-              echo '```'
-              if grep -qE '^FAILED|^ERROR' "$f" 2>/dev/null; then
-                echo "NECESSARY: order/integration edge exposed in $(basename $f) (see FAILED lines above)"
-              fi
+              [ -f "$f" ] || continue
+              echo "## $(basename "$f")"
+              echo ' ```text'
+              grep -E '^FAILED|^ERROR|^=+ short test summary|^[0-9]+ (passed|failed|error|skipped)' "$f" | tail -n 40 || tail -n 12 "$f"
+              echo ' ```'
               echo
             done
-          } > docs/agent-reports/agent-edge.md
-          git config user.name "crow-agent-squad"
-          git config user.email "crow-agent-squad@users.noreply.github.com"
-          git pull --rebase origin main
-          git add docs/agent-reports/agent-edge.md
-          git diff --cached --quiet || (git commit -m "agent-edge report" && git push)
+          } > report/agent-edge.md
+          cat report/agent-edge.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload edge report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-edge-report
+          path: report/agent-edge.md
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Enforce edge-suite results
+        if: always()
+        env:
+          SEED_A: ${{ steps.seed_a.outcome }}
+          SEED_B: ${{ steps.seed_b.outcome }}
+          INTEGRATION: ${{ steps.integration.outcome }}
+        run: |
+          failed=0
+          for result in "$SEED_A" "$SEED_B" "$INTEGRATION"; do
+            [ "$result" = "success" ] || failed=1
+          done
+          exit "$failed"
+
   agent-robust:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -78,75 +97,96 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]" pytest-cov hypothesis
       - name: Falsification campaign
-        run: |
-          set +e
-          pytest -q tools/agent_robust_fuzz.py > /tmp/robust.log 2>&1
-          echo $? > /tmp/robust.exit
-      - name: Publish agent-robust report
+        id: falsification
+        continue-on-error: true
+        run: pytest -q tools/agent_robust_fuzz.py > /tmp/robust.log 2>&1
+      - name: Assemble robustness report
         if: always()
+        env:
+          CAMPAIGN: ${{ steps.falsification.outcome }}
         run: |
-          mkdir -p docs/agent-reports
+          mkdir -p report
           {
-            echo "# agent-robust report (hypothesis falsification campaign)"
+            echo "# Agent robustness report"
             echo
-            echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            echo "- campaign exit: $(cat /tmp/robust.exit) (nonzero = at least one contract falsified: a DISCOVERY)"
+            echo "- workflow: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- falsification campaign: $CAMPAIGN"
             echo
-            echo '```text'
-            grep -E "^Falsifying|^FAILED|^ERROR|assert" /tmp/robust.log 2>/dev/null | head -n 80 || true
-            tail -n 8 /tmp/robust.log 2>/dev/null || true
-            echo '```'
-            if [ "$(cat /tmp/robust.exit)" != "0" ]; then
-              echo "NECESSARY: agent-robust falsified a pure contract (see falsifying examples above); fix the implementation or document the bound"
+            echo ' ```text'
+            if [ -f /tmp/robust.log ]; then
+              grep -E "^Falsifying|^FAILED|^ERROR|assert|^[0-9]+ (passed|failed|error|skipped)" /tmp/robust.log | head -n 100 || tail -n 20 /tmp/robust.log
+            else
+              echo "Campaign did not produce a log; inspect setup/install steps."
             fi
-          } > docs/agent-reports/agent-robust.md
-          git config user.name "crow-agent-squad"
-          git config user.email "crow-agent-squad@users.noreply.github.com"
-          git pull --rebase origin main
-          git add docs/agent-reports/agent-robust.md
-          git diff --cached --quiet || (git commit -m "agent-robust report" && git push)
+            echo ' ```'
+          } > report/agent-robust.md
+          cat report/agent-robust.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload robustness report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-robust-report
+          path: report/agent-robust.md
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Enforce falsification result
+        if: always()
+        env:
+          CAMPAIGN: ${{ steps.falsification.outcome }}
+        run: test "$CAMPAIGN" = "success"
+
   agent-collusion:
     needs: [agent-edge, agent-robust]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-        with: { ref: main }
-      - name: Collude
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agent-*-report
+          path: reports
+          merge-multiple: true
+          if-no-files-found: warn
+      - name: Synthesize reports without writing to main
+        env:
+          EDGE_RESULT: ${{ needs.agent-edge.result }}
+          ROBUST_RESULT: ${{ needs.agent-robust.result }}
         run: |
           python3 - <<'PY'
-          import glob, os
-          reports = sorted(glob.glob("docs/agent-reports/*.md"))
-          lines = ["# Agent collusion synthesis", "", "Cross-references of the squad's discoveries; drives the long-horizon implementation.", ""]
-          nec = []
-          for p in reports:
-              name = os.path.basename(p)[:-3]
-              txt = open(p, encoding="utf-8").read()
-              exits = [l for l in txt.splitlines() if l.startswith("- ") and "exit" in l]
-              lines.append("## " + name)
-              lines.extend(exits)
-              lines.append("")
-              for l in txt.splitlines():
-                  if l.strip().startswith("NECESSARY:"):
-                      nec.append((name, l.strip()))
-          lines.append("## Necessary changes (collated)")
-          lines.append("")
-          if nec:
-              for src, n in nec:
-                  lines.append("- [" + src + "] " + n[len("NECESSARY:"):].strip())
-          else:
-              lines.append("- none this campaign: every agent came back clean")
-          lines.append("")
-          lines.append("Next: the lead implements the collated necessary changes coherently, one PR per concern, re-running this campaign after each.")
-          os.makedirs("docs", exist_ok=True)
-          open("docs/agent-collusion.md", "w", encoding="utf-8").write("\n".join(lines) + "\n")
+          from pathlib import Path
+          import os
+
+          reports = sorted(Path("reports").glob("agent-*.md"))
+          lines = [
+              "# Agent campaign synthesis",
+              "",
+              f"- edge suite job: {os.environ['EDGE_RESULT']}",
+              f"- robustness job: {os.environ['ROBUST_RESULT']}",
+              "",
+              "## Evidence reports",
+              "",
+          ]
+          for report in reports:
+              lines.extend([f"### {report.stem}", "", report.read_text(encoding="utf-8").strip(), ""])
+          if not reports:
+              lines.append("No report artifacts were available; inspect the upstream jobs.")
+          Path("agent-collusion.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          summary = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary.open("a", encoding="utf-8") as stream:
+              stream.write(Path("agent-collusion.md").read_text(encoding="utf-8"))
           PY
-      - name: Publish collusion
+      - name: Upload synthesis
         if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-collusion-report
+          path: agent-collusion.md
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Propagate upstream failures
+        if: always()
+        env:
+          EDGE_RESULT: ${{ needs.agent-edge.result }}
+          ROBUST_RESULT: ${{ needs.agent-robust.result }}
         run: |
-          git config user.name "crow-agent-squad"
-          git config user.email "crow-agent-squad@users.noreply.github.com"
-          git pull --rebase origin main
-          git add docs/agent-collusion.md
-          git diff --cached --quiet || (git commit -m "agent collusion synthesis" && git push)
+          [ "$EDGE_RESULT" = "success" ] && [ "$ROBUST_RESULT" = "success" ]

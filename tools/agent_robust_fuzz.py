@@ -86,8 +86,22 @@ def test_cascade_lambda_rejects_nan():
 def test_runs_to_detect_detects_at_alpha(p, a):
     n = gs.runs_to_detect(p, a)
     assert n is not None and n >= 1
-    # alpha is the MISS probability: after n runs the miss chance is (1-p)^n <= alpha
-    assert 1 - (1 - p) ** n >= (1 - a) - 1e-9
+    # Evaluate detection probability stably. 1 - (1-p)**n catastrophically
+    # cancels for rare p over large n (e.g. p=1e-9 and n≈6.9e8), even when
+    # runs_to_detect correctly uses log1p. The expm1/log1p form preserves the tail.
+    detected = -math.expm1(n * math.log1p(-p))
+    assert detected >= (1 - a) - 1e-12
+    if n > 1:
+        before = -math.expm1((n - 1) * math.log1p(-p))
+        assert before < (1 - a) + 1e-12
+
+
+def test_runs_to_detect_rare_event_oracle_is_stable():
+    p, a = 1e-9, 0.5
+    n = gs.runs_to_detect(p, a)
+    assert n == 693147181
+    assert -math.expm1(n * math.log1p(-p)) >= 1 - a
+    assert -math.expm1((n - 1) * math.log1p(-p)) < 1 - a
 
 
 @given(p1=p_open, p2=p_open)

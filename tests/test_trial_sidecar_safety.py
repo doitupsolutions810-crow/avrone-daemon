@@ -84,6 +84,41 @@ def test_sidecar_directory_is_rejected_before_sqlite_open(tmp_path, suffix):
     assert store.pool_snapshot()["runs"] == 1
 
 
+def test_transient_zero_link_sidecar_snapshot_is_revalidated(tmp_path, monkeypatch):
+    """A SQLite unlink race is retried, while the current inode is still secured."""
+    import stat
+    from pathlib import Path
+
+    store, path = prepared(tmp_path)
+    sidecar = path.with_name(path.name + "-shm")
+    sidecar.write_bytes(b"temporary-shm-placeholder")
+    sidecar.chmod(0o644)
+    database_identity = store._assert_database_file()
+
+    real_lstat = Path.lstat
+    calls = 0
+
+    def transient_unlinked_snapshot(candidate):
+        nonlocal calls
+        info = real_lstat(candidate)
+        if candidate == sidecar and calls == 0:
+            calls += 1
+            # Simulate an inode sampled as SQLite concurrently unlinks it.
+            return os.stat_result((
+                info.st_mode, info.st_ino, info.st_dev, 0, info.st_uid,
+                info.st_gid, info.st_size, info.st_atime, info.st_mtime,
+                info.st_ctime,
+            ))
+        return info
+
+    monkeypatch.setattr(Path, "lstat", transient_unlinked_snapshot)
+    store._make_storage_private_before_sqlite(database_identity)
+
+    assert calls == 1
+    assert stat.S_IMODE(real_lstat(sidecar).st_mode) == 0o600
+    assert real_lstat(sidecar).st_nlink == 1
+
+
 def test_sidecar_planted_between_precheck_and_sqlite_open_is_detected(
     tmp_path, monkeypatch,
 ):

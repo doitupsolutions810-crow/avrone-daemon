@@ -105,8 +105,12 @@ def test_build_container_can_see_only_its_proposal_worktree(tmp_path):
     assert lines, result.text()
     observed = json.loads(lines[-1])
     assert observed["cwd"] == str(worktree.resolve())
-    assert observed["uid"] == worktree.stat().st_uid
-    assert observed["gid"] == worktree.stat().st_gid
+    owner = worktree.stat()
+    expected_uid, expected_gid = (
+        (owner.st_uid, owner.st_gid) if userns_mode == "rootful" else (0, 0)
+    )
+    assert observed["uid"] == expected_uid
+    assert observed["gid"] == expected_gid
     assert observed["sibling_visible"] is False
     assert observed["marker_written"] is True
     assert (worktree / "container-write.txt").read_text(encoding="utf-8") == (
@@ -135,6 +139,18 @@ def test_persistent_agent_container_mounts_only_its_own_home(tmp_path):
         pytest.skip("Docker daemon did not answer within 10 seconds")
     if daemon.returncode != 0:
         pytest.skip("Docker daemon is unavailable")
+    security = subprocess.run(
+        [docker, "info", "--format", "{{json .SecurityOptions}}"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if security.returncode != 0:
+        pytest.skip("Docker daemon did not expose its SecurityOptions")
+    userns_mode = agentcontainer.docker_userns_mode(security.stdout)
+    if userns_mode not in {"rootful", "rootless"}:
+        pytest.skip(f"private bind-mount ID mapping is unsupported: {userns_mode}")
 
     image = os.environ.get("AVRONE_TEST_DOCKER_IMAGE", "python:3.12-slim")
     available = subprocess.run(
@@ -186,10 +202,13 @@ def test_persistent_agent_container_mounts_only_its_own_home(tmp_path):
         assert inspected.returncode == 0, inspected.stderr
         observed = json.loads(inspected.stdout.strip().splitlines()[-1])
         owner = alpha.stat()
+        expected_uid, expected_gid = (
+            (owner.st_uid, owner.st_gid) if userns_mode == "rootful" else (0, 0)
+        )
         assert observed == {
             "cwd": "/agent",
-            "uid": owner.st_uid,
-            "gid": owner.st_gid,
+            "uid": expected_uid,
+            "gid": expected_gid,
             "home": "/agent",
             "own_visible": True,
             "peer_visible": False,
@@ -277,10 +296,13 @@ def test_per_command_agent_container_mounts_only_private_writable_home(tmp_path,
     assert result.exit_code == 0, result.text()
     observed = json.loads((result.stdout or "").strip().splitlines()[-1])
     owner = alpha.stat()
+    expected_uid, expected_gid = (
+        (owner.st_uid, owner.st_gid) if userns_mode == "rootful" else (0, 0)
+    )
     assert observed == {
         "cwd": "/agent",
-        "uid": owner.st_uid,
-        "gid": owner.st_gid,
+        "uid": expected_uid,
+        "gid": expected_gid,
         "home": "/agent",
         "own_visible": True,
         "peer_visible": False,

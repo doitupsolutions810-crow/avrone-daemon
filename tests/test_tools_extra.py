@@ -169,12 +169,17 @@ def test_docker_run_builds_command(env, monkeypatch):
         seen["argv"] = argv
         return CommandResult(cmd, 0, "hi\n", "")
 
-    monkeypatch.setattr(env.ctx.core.runner, "_exec", fake_exec)
+    env.ctx.core.runner = SimpleNamespace(
+        kind="docker", workspace=env.ws, userns_mode="rootful", _exec=fake_exec
+    )
     env.s.allow_network = False
     out = call(env, "docker_run", image="python:3.12-slim", cmd="echo hi")
     assert "hi" in out
     a = seen["argv"]
     assert a[:3] == ["docker", "run", "--rm"] and f"{env.ctx.agent_dir.resolve()}:/agent" in a
+    owner = env.ctx.agent_dir.stat()
+    assert a[a.index("--user") + 1] == f"{owner.st_uid}:{owner.st_gid}"
+    assert "HOME=/agent" in a
     assert "--cap-drop" in a and "ALL" in a and "--network" in a
     assert "-w" in a and "/agent" in a and a[-3:] == ["sh", "-c", "echo hi"]
     assert "invalid image" in call(env, "docker_run", image="bad image; rm", cmd="x")
@@ -406,7 +411,7 @@ def test_docker_run_applies_private_mount_owner_and_home(env, monkeypatch):
     ctx.core.runner = runner
     env.s.allow_network = False
     out = run(t_docker_run(ctx, {"image": "alpine", "cmd": "echo hi"}))
-    assert out == "ok"
+    assert "ok" in out and "[exit 0]" in out
     argv = seen["argv"]
     owner = agent_dir.stat()
     assert argv[argv.index("--user") + 1] == f"{owner.st_uid}:{owner.st_gid}"

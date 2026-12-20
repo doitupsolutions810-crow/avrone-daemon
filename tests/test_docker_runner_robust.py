@@ -23,24 +23,43 @@ FAKE_DOCKER = r'''#!/bin/bash
 S=$FAKE_DOCKER_STATE; echo "$*" >> "$S/log"
 sub=$1; shift
 case "$sub" in
-  inspect) n=${@: -1}; [ -f "$S/c-$n" ] && { echo true; exit 0; }; echo "Error: No such object: $n" >&2; exit 1;;
-  rm) n=${@: -1}; rm -f "$S/c-$n"; echo "$n"; exit 0;;
+  info)
+    case "$FAKE_DOCKER_USERNS" in
+      rootless) echo '["name=rootless","name=seccomp"]';;
+      remapped) echo '["name=userns","name=seccomp"]';;
+      broken) echo 'not-json';;
+      *) echo '["name=seccomp,profile=builtin","name=cgroupns"]';;
+    esac
+    exit 0;;
+  inspect)
+    n=${@: -1}
+    [ -f "$S/c-$n" ] || { echo "Error: No such object: $n" >&2; exit 1; }
+    u=$(cat "$S/u-$n" 2>/dev/null); m=$(cat "$S/m-$n" 2>/dev/null)
+    src=${m%:/agent}
+    echo "true|$u|$src"; exit 0;;
+  rm)
+    n=${@: -1}; rm -f "$S/c-$n" "$S/u-$n" "$S/m-$n"; echo "$n"; exit 0;;
   exec)
     while [ $# -gt 0 ]; do case "$1" in -w|-e) shift 2;; -*) shift;; *) break;; esac; done
     n=$1; shift
     if [ ! -f "$S/c-$n" ]; then echo "Error response from daemon: No such container: $n" >&2; exit 1; fi
     exec "$@";;
   run)
-    detach=0; name=""
+    detach=0; name=""; user=""; mount=""
     while [ $# -gt 0 ]; do case "$1" in
       -d) detach=1; shift;; --rm) shift;;
       --name) name=$2; shift 2;;
-      -v|-w|-e|--cap-drop|--security-opt|--pids-limit|--memory|--cpus|--network|--label) shift 2;;
+      --user) user=$2; shift 2;;
+      -v) mount=$2; shift 2;;
+      --mount) mount=$2; shift 2;;
+      -w|-e|--cap-drop|--security-opt|--pids-limit|--memory|--cpus|--network|--label) shift 2;;
+      --read-only) shift;;
       -*) shift;; *) break;; esac; done
     img=$1; shift
     if [ "$detach" = 1 ]; then
       [ -f "$S/fail-run" ] && { echo "docker: Error response from daemon: boom." >&2; exit 125; }
-      touch "$S/c-$name"; echo "id-$name"; exit 0
+      touch "$S/c-$name"; printf '%s' "$user" > "$S/u-$name"; printf '%s' "$mount" > "$S/m-$name"
+      echo "id-$name"; exit 0
     fi
     [ -n "$name" ] && touch "$S/c-$name"
     "$@"; rc=$?; [ -n "$name" ] && rm -f "$S/c-$name"; exit $rc;;
@@ -337,3 +356,28 @@ def test_agent_container_egress_is_independent_from_server_side_network(tmp_path
     s.agent_allow_network = True
     allowed = DockerRunner(s)._pool().run_argv(home)
     assert "--network" not in allowed
+
+def test_rootless_docker_maps_default_container_root_to_agent_owner(tmp_path, fake, monkeypatch):
+    monkeypatch.setenv("FAKE_DOCKER_USERNS", "rootless")
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "persistent")
+    runner = DockerRunner(_settings(tmp_path))
+    run(runner.start())
+    directory = agentfs.agent_dir(runner.workspace, "Coder")
+    result = run(runner.run("echo rootless-ok", cwd=directory))
+    assert result.exit_code == 0 and result.stdout == "rootless-ok\\n"
+    assert runner.userns_mode == "rootless"
+    home_run = next(line for line in fake.log() if line.startswith("run -d --name avrone-agent-"))
+    assert "--user" not in home_run
+
+
+@pytest.mark.parametrize("userns", ["remapped", "broken"])
+def test_unknown_or_remapped_docker_userns_fails_closed_for_agent_mounts(tmp_path, fake, monkeypatch, userns):
+    monkeypatch.setenv("FAKE_DOCKER_USERNS", userns)
+    monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "persistent")
+    runner = DockerRunner(_settings(tmp_path))
+    run(runner.start())
+    directory = agentfs.agent_dir(runner.workspace, "Coder")
+    with pytest.raises(agentfs.AgentFSError, match="user-namespace mode is not verified"):
+        run(runner.run("echo must-not-run", cwd=directory))
+    assert not any(line.startswith("run -d --name avrone-agent-") for line in fake.log())
+

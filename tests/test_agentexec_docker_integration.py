@@ -62,12 +62,13 @@ def test_build_container_can_see_only_its_proposal_worktree(tmp_path):
     probe = worktree / "probe.py"
     probe.write_text(
         "from pathlib import Path\n"
-        "import json\n"
+        "import json, os\n"
         "marker = Path('container-write.txt')\n"
         "marker.write_text('written inside the isolated build container')\n"
         "sibling_secret = Path('../sibling/private-marker.txt')\n"
         "print(json.dumps({"
         "'cwd': str(Path.cwd()), "
+        "'uid': os.geteuid(), 'gid': os.getegid(), "
         "'sibling_visible': sibling_secret.exists(), "
         "'marker_written': marker.is_file()"
         "}))\n",
@@ -91,6 +92,8 @@ def test_build_container_can_see_only_its_proposal_worktree(tmp_path):
     assert lines, result.text()
     observed = json.loads(lines[-1])
     assert observed["cwd"] == str(worktree.resolve())
+    assert observed["uid"] == worktree.stat().st_uid
+    assert observed["gid"] == worktree.stat().st_gid
     assert observed["sibling_visible"] is False
     assert observed["marker_written"] is True
     assert (worktree / "container-write.txt").read_text(encoding="utf-8") == (
@@ -148,11 +151,13 @@ def test_persistent_agent_container_mounts_only_its_own_home(tmp_path):
     assert started.returncode == 0, started.stderr
 
     probe = (
-        "from pathlib import Path; import json; "
+        "from pathlib import Path; import json, os; "
         "print(json.dumps({"
         "'cwd': str(Path.cwd()), "
+        "'uid': os.geteuid(), 'gid': os.getegid(), "
+        "'home': os.environ.get('HOME'), "
         "'own_visible': Path('/agent/own-marker.txt').exists(), "
-        "'peer_visible': Path('/agent/../beta/peer-marker.txt').exists(), "
+        "'peer_visible': Path('/workspace/agents/beta/peer-marker.txt').exists(), "
         "'workspace_visible': Path('/workspace/shared-secret.txt').exists()"
         "}))"
     )
@@ -166,8 +171,12 @@ def test_persistent_agent_container_mounts_only_its_own_home(tmp_path):
         )
         assert inspected.returncode == 0, inspected.stderr
         observed = json.loads(inspected.stdout.strip().splitlines()[-1])
+        owner = alpha.stat()
         assert observed == {
             "cwd": "/agent",
+            "uid": owner.st_uid,
+            "gid": owner.st_gid,
+            "home": "/agent",
             "own_visible": True,
             "peer_visible": False,
             "workspace_visible": False,

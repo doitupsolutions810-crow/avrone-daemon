@@ -295,7 +295,7 @@ def test_settings_default_direct_agent_egress_off(monkeypatch):
         ('["name=userns","name=seccomp"]', "remapped"),
         ("not-json", "unknown"),
         ('{"not":"a list"}', "unknown"),
-        ("[]", "rootful"),
+        ("[]", "unknown"),
     ],
 )
 def test_docker_userns_mode_classifies_without_guessing(options, want):
@@ -385,5 +385,16 @@ def test_unknown_userns_mode_refuses_before_inspect_or_container_mutation(ws):
         with pytest.raises(agentfs.AgentFSError, match="user-namespace mode is not verified"):
             await p.ensure(ws / "a")
         assert d.calls == []
+    asyncio.run(go())
+
+def test_existing_container_without_mount_provenance_is_not_removed(ws):
+    async def go():
+        d, t = Docker(), [0.0]
+        name = C.container_name("n", "a")
+        d.running[name] = ""
+        d.users[name] = ""
+        with pytest.raises(C.ForeignContainer, match="no verifiable /agent mount"):
+            await pool(d, t).ensure(ws / "a")
+        assert d.rms(name) == 0 and d.runs() == 0
     asyncio.run(go())
 

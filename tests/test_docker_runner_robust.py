@@ -216,6 +216,9 @@ def test_persistent_home_died_is_recreated(tmp_path, fake, monkeypatch):
     s = _settings(tmp_path); r = DockerRunner(s); run(r.start())
     d = agentfs.agent_dir(s.workspace, "Coder")
     assert run(r.run("echo one", cwd=d)).stdout == "one\n"
+    owner = d.stat()
+    home_line = next(line for line in fake.log() if line.startswith("run -d --name avrone-agent-"))
+    assert f"--user {owner.st_uid}:{owner.st_gid}" in home_line and "-e HOME=/agent" in home_line
     name = ac.container_name("n1", "coder")
     (fake.state / f"c-{name}").unlink()
     res = run(r.run("echo two", cwd=d))
@@ -238,8 +241,13 @@ def test_isolated_run_not_removed_when_it_finished(tmp_path, fake, monkeypatch):
     monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")
     monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", "1")
     s = _settings(tmp_path); r = DockerRunner(s); run(r.start())
-    res = run(r.run("echo ok", cwd=agentfs.agent_dir(s.workspace, "Coder")))
+    directory = agentfs.agent_dir(s.workspace, "Coder")
+    res = run(r.run("echo ok", cwd=directory))
     assert res.stdout == "ok\n" and not any(l.startswith("rm -f avrone-run-") for l in fake.log())
+    owner = directory.stat()
+    isolated_line = next(line for line in fake.log() if line.startswith("run --rm --name avrone-run-"))
+    assert f"--user {owner.st_uid}:{owner.st_gid}" in isolated_line
+    assert "-e HOME=/agent" in isolated_line
 
 
 def test_isolated_run_removed_on_cancel(tmp_path, monkeypatch):

@@ -127,7 +127,7 @@ def runs_to_detect(p: float, alpha: float = 0.05) -> int | None:
     # round 92: a subnormal p (5e-324) made n = inf and math.ceil raised a raw OverflowError
     if not math.isfinite(n):
         raise ValueError("p is too small: the runs needed exceed any finite count")
-    return max(1, math.ceil(n - 1e-12))
+    return max(1, math.ceil(n))
 
 
 def evidence_snapshot(failures: int, runs: int, alpha: float = 0.05) -> dict[str, Any]:

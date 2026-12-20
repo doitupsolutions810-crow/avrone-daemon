@@ -441,7 +441,7 @@ def test_docker_run_refuses_unknown_userns_before_invoking_docker(env, monkeypat
         kind="docker", workspace=env.ws, userns_mode="unknown", _exec=fake_exec
     )
     out = run(t_docker_run(ctx, {"image": "alpine", "cmd": "echo must-not-run"}))
-    assert out.startswith("ERROR: invalid isolated docker_run configuration:")
-    assert "user-namespace mode is not verified" in out
+    assert out.startswith("ERROR: agent execution is blocked")
+    assert "Docker user-namespace mode is not verified" in out
     assert called is False
 

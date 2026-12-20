@@ -986,11 +986,17 @@ async def t_docker_run(ctx: "AgentContext", args: dict[str, Any]) -> str:
     try:
         from . import agentcontainer, agentfs
         image = agentcontainer.check_image(image)
-        mount = agentfs.agent_volume_args(Path(agent_dir))
+        runner = getattr(getattr(ctx, "core", None), "runner", None)
+        userns_mode = getattr(runner, "userns_mode", "unknown")
+        mount = [
+            *agentcontainer.mount_user_args(Path(agent_dir), userns_mode),
+            *agentfs.agent_volume_args(Path(agent_dir)),
+        ]
         argv = ["docker", "run", "--rm", "--name", run_name,
                 *agentcontainer.hardening_args(bool(_setting(ctx, "allow_network", False))),
                 *mount, "-w", agentfs.CONTAINER_AGENT_MOUNT,
                 "-e", f"AVRONE_AGENT_DIR={agentfs.CONTAINER_AGENT_MOUNT}",
+                "-e", f"HOME={agentfs.CONTAINER_AGENT_MOUNT}",
                 image, "sh", "-c", cmd]
     except (ValueError, OSError) as e:
         return f"ERROR: invalid isolated docker_run configuration: {e}"

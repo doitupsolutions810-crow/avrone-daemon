@@ -447,8 +447,12 @@ def parse_inspect_contract(
         str(host.get(key, "") or "").lower() in ("", "private")
         for key in ("PidMode", "IpcMode", "UTSMode", "CgroupnsMode")
     )
-    empty_list = lambda value: value is None or (isinstance(value, list) and value == [])
-    empty_mapping = lambda value: value is None or (isinstance(value, dict) and value == {})
+    def empty_list(value: Any) -> bool:
+        return value is None or (isinstance(value, list) and value == [])
+
+    def empty_mapping(value: Any) -> bool:
+        return value is None or (isinstance(value, dict) and value == {})
+
     no_devices = (
         empty_list(devices)
         and empty_list(device_requests)

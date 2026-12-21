@@ -411,6 +411,8 @@ def test_docker_runner_argv_and_failure(tmp_path, monkeypatch):
     async def fake_exec(self, argv, cmd, timeout, cwd=None):
         calls.append(argv)
         if argv[1] == "context":
+            if argv[2] == "show":
+                return CommandResult(cmd, 0, "default\\n", "")
             return CommandResult(cmd, 0, '"unix:///var/run/docker.sock"', "")
         if argv[1] == "info":
             return CommandResult(cmd, 0, '["name=seccomp,profile=builtin"]', "")
@@ -422,12 +424,15 @@ def test_docker_runner_argv_and_failure(tmp_path, monkeypatch):
     d = DockerRunner(rsettings(tmp_path))
     with pytest.raises(RuntimeError, match="no daemon"):
         run(d.start())
-    assert calls[0][1] == "context"
-    assert calls[1][1] == "info"
-    assert "--network" in calls[2] and calls[2][-3:] == ["img", "sleep", "infinity"]
+    assert calls[0][:3] == ["docker", "context", "show"]
+    assert calls[1][:4] == ["docker", "context", "inspect", "default"]
+    assert calls[2][1] == "info"
+    assert "--network" in calls[3] and calls[3][-3:] == ["img", "sleep", "infinity"]
     d2 = DockerRunner(rsettings(tmp_path, allow_network=True))
     run(d2.start())
-    assert calls[-3][1] == "context" and calls[-2][1] == "info" and "--network" not in calls[-1]
+    assert calls[-4][:3] == ["docker", "context", "show"]
+    assert calls[-3][:4] == ["docker", "context", "inspect", "default"]
+    assert calls[-2][1] == "info" and "--network" not in calls[-1]
     assert run(d2.run("ls")).stdout == "ok" and calls[-1][:3] == ["docker", "exec", d2.container]
     run(d2.stop())
     assert calls[-1][:3] == ["docker", "rm", "-f"]

@@ -26,6 +26,7 @@ class Docker:
         self.labels: dict[str, dict[str, str]] = {}
         self.envs: dict[str, list[str]] = {}
         self.networks: dict[str, str] = {}
+        self.inspect_overrides: dict[str, dict] = {}
         self.inspect_bytes = inspect_bytes
 
     def inspect_record(self, name):
@@ -69,7 +70,9 @@ class Docker:
             name = argv[-1]
             if name not in self.running:
                 return R(1, "", "Error: No such object")
-            out = json.dumps(self.inspect_record(name))
+            record = self.inspect_record(name)
+            record.update(self.inspect_overrides.get(name, {}))
+            out = json.dumps(record)
             return R(0, out.encode() if self.inspect_bytes else out)
         if op == "rm":
             name = argv[-1]
@@ -531,4 +534,107 @@ def test_pool_rejects_symlinked_agents_parent_before_resolution(tmp_path):
             await pool(d, t).ensure(alias_root / "alpha")
         assert d.calls == []
     asyncio.run(go())
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "extra_mount",
+        "missing_cap_drop",
+        "extra_capability",
+        "privileged",
+        "host_network",
+        "host_pid",
+        "host_ipc",
+        "device_request",
+        "published_port",
+        "wrong_image",
+        "wrong_agent_label",
+        "wrong_home_env",
+    ],
+)
+def test_pool_never_adopts_running_container_with_weakened_profile(ws, mutation):
+    async def go():
+        d, t = Docker(), [0.0]
+        directory = ws / "a"
+        name = C.container_name("n", "a")
+        owner = directory.stat()
+        d.running[name] = str(directory.resolve())
+        d.users[name] = f"{owner.st_uid}:{owner.st_gid}"
+        d.images[name] = "python:3.12-slim"
+        d.labels[name] = {"avrone.agent-home": "1", "avrone.agent": "a"}
+        d.envs[name] = ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"]
+        d.networks[name] = "none"
+        record = d.inspect_record(name)
+        if mutation == "extra_mount":
+            record["Mounts"].append({
+                "Type": "bind", "Source": str(ws.parent), "Destination": "/host", "RW": True
+            })
+        elif mutation == "missing_cap_drop":
+            record["HostConfig"]["CapDrop"] = []
+        elif mutation == "extra_capability":
+            record["HostConfig"]["CapAdd"] = ["SYS_ADMIN"]
+        elif mutation == "privileged":
+            record["HostConfig"]["Privileged"] = True
+        elif mutation == "host_network":
+            record["HostConfig"]["NetworkMode"] = "host"
+        elif mutation == "host_pid":
+            record["HostConfig"]["PidMode"] = "host"
+        elif mutation == "host_ipc":
+            record["HostConfig"]["IpcMode"] = "host"
+        elif mutation == "device_request":
+            record["HostConfig"]["DeviceRequests"] = [{"Driver": "nvidia"}]
+        elif mutation == "published_port":
+            record["HostConfig"]["PortBindings"] = {"22/tcp": [{"HostPort": "22"}]}
+        elif mutation == "wrong_image":
+            record["Config"]["Image"] = "alpine:latest"
+        elif mutation == "wrong_agent_label":
+            record["Config"]["Labels"]["avrone.agent"] = "beta"
+        elif mutation == "wrong_home_env":
+            record["Config"]["Env"][-1] = "HOME=/workspace"
+        d.inspect_overrides[name] = record
+        p = pool(d, t)
+        with pytest.raises(C.ForeignContainer, match="unverified mounts or security settings"):
+            await p.ensure(directory)
+        assert d.calls and [call[1] for call in d.calls] == ["inspect"]
+        assert d.rms(name) == 0 and d.runs() == 0
+        assert name not in p.homes
+    asyncio.run(go())
+
+
+def test_parse_inspect_contract_rejects_extra_mount_and_privileged_state(tmp_path):
+    private = tmp_path / "alpha"
+    private.mkdir()
+    owner = private.stat()
+    record = {
+        "State": {"Running": True},
+        "Config": {
+            "Image": "python:3.12-slim", "User": f"{owner.st_uid}:{owner.st_gid}",
+            "WorkingDir": "/agent",
+            "Labels": {"avrone.agent-home": "1", "avrone.agent": "alpha"},
+            "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
+        },
+        "HostConfig": {
+            "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
+            "Privileged": False, "NetworkMode": "none", "PidMode": "", "IpcMode": "private",
+            "UTSMode": "", "CgroupnsMode": "private", "Devices": [],
+            "DeviceRequests": [], "PortBindings": {}, "RestartPolicy": {"Name": "no"},
+        },
+        "Mounts": [{
+            "Type": "bind", "Source": str(private), "Destination": "/agent", "RW": True,
+        }],
+    }
+    running, src, user, safe = C.parse_inspect_contract(
+        json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=False
+    )
+    assert (running, src, user, safe) == (
+        True, str(private), f"{owner.st_uid}:{owner.st_gid}", True
+    )
+    record["Mounts"].append({
+        "Type": "bind", "Source": str(tmp_path), "Destination": "/host", "RW": True,
+    })
+    record["HostConfig"]["Privileged"] = True
+    running, src, user, safe = C.parse_inspect_contract(
+        json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=False
+    )
+    assert running is True and src == str(private) and safe is False
 

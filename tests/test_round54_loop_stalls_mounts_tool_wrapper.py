@@ -161,8 +161,10 @@ def test_bind_args_relative_path_becomes_absolute(tmp_path, monkeypatch):
     assert spec.startswith(str(tmp_path.resolve()) + "/ws:")
 
 
-def test_docker_runner_start_mounts_a_colon_workspace(tmp_path):
+def test_docker_runner_start_mounts_a_colon_workspace(tmp_path, monkeypatch):
     from avrone.sovereign import DockerRunner, CommandResult
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
     s = Settings(); s.workspace = tmp_path / "data:v2"; s.data_dir = tmp_path / "d"
     r = DockerRunner(s)
     got = {}

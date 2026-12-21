@@ -714,3 +714,50 @@ def test_parse_inspect_contract_bounds_large_and_deep_json():
             payload, image="python:3.12-slim", agent_id="alpha", allow_network=False
         ) == (False, "", "", False)
 
+@pytest.mark.parametrize(
+    "endpoint,expected",
+    [
+        ("unix:///var/run/docker.sock", True),
+        ("unix:///run/user/1000/docker.sock", True),
+        ("npipe:////./pipe/docker_engine", True),
+        ("tcp://127.0.0.1:2375", False),
+        ("tcp://docker-host:2376", False),
+        ("ssh://builder@example.com", False),
+        ("http://127.0.0.1:2375", False),
+        ("https://docker.example.com", False),
+        ("", False),
+        (None, False),
+        ("unix://relative/path", False),
+        ("unix:///run/docker.sock?proxy=remote", False),
+        ("file:///var/run/docker.sock", False),
+        (" " * 5000, False),
+    ],
+)
+def test_docker_endpoint_is_local_only_for_local_socket_schemes(endpoint, expected):
+    assert C.docker_endpoint_is_local(endpoint) is expected
+
+
+def test_parse_docker_context_endpoint_accepts_json_and_bytes():
+    assert C.parse_docker_context_endpoint('"unix:///var/run/docker.sock"') == "unix:///var/run/docker.sock"
+    assert C.parse_docker_context_endpoint(b'"npipe:////./pipe/docker_engine"') == (
+        "npipe:////./pipe/docker_engine"
+    )
+    assert C.parse_docker_context_endpoint("ssh://builder@example.com") == (
+        "ssh://builder@example.com"
+    )
+    assert C.parse_docker_context_endpoint('{"endpoint":"unix:///x"}') == ""
+
+
+def test_docker_context_probe_respects_environment_precedence():
+    fmt = C.DOCKER_CONTEXT_FORMAT
+    assert C.docker_context_inspect_argv({}) == [
+        "docker", "context", "inspect", "--format", fmt
+    ]
+    assert C.docker_context_inspect_argv({"DOCKER_HOST": "tcp://remote:2376"}) is None
+    assert C.docker_context_inspect_argv({
+        "DOCKER_CONTEXT": "local-dev", "DOCKER_HOST": "ssh://ignored@example.com"
+    }) == ["docker", "context", "inspect", "local-dev", "--format", fmt]
+    assert C.docker_context_inspect_argv({"DOCKER_HOST": "   "}) == [
+        "docker", "context", "inspect", "--format", fmt
+    ]
+

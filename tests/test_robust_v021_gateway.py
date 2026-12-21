@@ -186,18 +186,27 @@ def test_one_migration_in_flight_per_agent_across_threads(core, tmp_path):
 class FakeDocker:
     def __init__(self):
         self.running: set[str] = set()
+        self.mounts: dict[str, str] = {}
+        self.users: dict[str, str] = {}
 
     async def __call__(self, argv, timeout):
         await asyncio.sleep(0)
         name = argv[-1]
         if argv[1] == "inspect":
             up = name in self.running
-            return SimpleNamespace(exit_code=0 if up else 1, stdout="true" if up else "", stderr="")
+            out = f"true|{self.users.get(name, '')}|{self.mounts.get(name, '')}" if up else ""
+            return SimpleNamespace(exit_code=0 if up else 1, stdout=out, stderr="")
         if argv[1] == "rm":
             await asyncio.sleep(0)
             self.running.discard(name)
+            self.mounts.pop(name, None)
+            self.users.pop(name, None)
         elif argv[1] == "run":
-            self.running.add(argv[argv.index("--name") + 1])
+            name = argv[argv.index("--name") + 1]
+            self.running.add(name)
+            self.users[name] = argv[argv.index("--user") + 1] if "--user" in argv else ""
+            volume = argv[argv.index("-v") + 1]
+            self.mounts[name] = volume.rsplit(":/agent", 1)[0]
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
 
 

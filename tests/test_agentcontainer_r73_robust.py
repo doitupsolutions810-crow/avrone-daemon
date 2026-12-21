@@ -161,7 +161,7 @@ def test_live_home_with_separator_in_path_not_foreign(tmp_path):
                     "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
                 },
                 "HostConfig": {
-                    "Memory": 536870912, "NanoCpus": 1000000000, "PidsLimit": 512,
+                    "Memory": ac.mem_mb() * 1024 * 1024, "NanoCpus": int(ac.cpus() * 1_000_000_000), "PidsLimit": ac.PIDS_LIMIT,
                     "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
                     "Privileged": False, "NetworkMode": "none", "PidMode": "",
                     "IpcMode": "private", "UTSMode": "", "CgroupnsMode": "private",
@@ -169,7 +169,7 @@ def test_live_home_with_separator_in_path_not_foreign(tmp_path):
                     "RestartPolicy": {"Name": "no"},
                 },
                 "Mounts": [{
-                    "Type": "bind", "Source": str(d.resolve()), "Destination": "/agent", "RW": True,
+                    "Type": "bind", "Source": str(d.resolve()), "Destination": "/agent", "RW": True, "Propagation": "rprivate",
                 }],
             }
             return NS(exit_code=0, stdout=json.dumps(record).encode(), stderr=b"")

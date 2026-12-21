@@ -478,8 +478,7 @@ def parse_inspect_contract(
         and memory_limit == mem_mb() * 1024 * 1024
         and isinstance(memory_swap, int) and not isinstance(memory_swap, bool)
         and memory_swap in (0, memory_limit * 2)
-        and oom_kill_disable in (False, None)
-        and not isinstance(oom_kill_disable, (str, int))
+        and (oom_kill_disable is False or oom_kill_disable is None)
         and isinstance(oom_score_adj, int) and not isinstance(oom_score_adj, bool) and oom_score_adj == 0
         and isinstance(memory_swappiness, int) and not isinstance(memory_swappiness, bool) and memory_swappiness == -1
         and auto_remove is False

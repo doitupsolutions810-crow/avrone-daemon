@@ -173,7 +173,8 @@ def docker_endpoint_is_local(endpoint: Any) -> bool:
     Remote TCP/SSH/HTTP contexts execute the Docker daemon on another machine, where local
     workspace paths and UID/GID values do not describe the daemon host.
     """
-    if not isinstance(endpoint, str) or not endpoint or len(endpoint) > 4096:
+    if (not isinstance(endpoint, str) or not endpoint or len(endpoint) > 4096
+            or any(ord(char) < 32 or ord(char) == 127 for char in endpoint)):
         return False
     try:
         parsed = urlsplit(endpoint.strip())

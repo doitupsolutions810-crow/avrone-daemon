@@ -168,6 +168,10 @@ def test_docker_runner_start_mounts_a_colon_workspace(tmp_path):
     got = {}
 
     async def fake_exec(argv, cmd, timeout, cwd=None, **kw):
+        if argv[1] == "context":
+            return CommandResult(cmd=cmd, exit_code=0, stdout='"unix:///var/run/docker.sock"', stderr="")
+        if argv[1] == "info":
+            return CommandResult(cmd=cmd, exit_code=0, stdout='["name=seccomp,profile=builtin"]', stderr="")
         got["argv"] = argv
         return CommandResult(cmd=cmd, exit_code=0, stdout="cid", stderr="")
     r._exec = fake_exec

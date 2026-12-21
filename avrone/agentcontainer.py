@@ -345,7 +345,10 @@ class AgentContainerPool:
 
     async def ensure(self, agent_dir: Path) -> str:
         """Name of a running home container for `agent_dir`, creating it if needed."""
-        d = Path(agent_dir).resolve()
+        requested = Path(agent_dir)
+        if requested.is_symlink() or requested.parent.is_symlink():
+            raise agentfs.AgentFSError("agent home and its immediate parent must not be symlinks")
+        d = requested.resolve()
         # Verify the bind-mount identity before inspecting, removing or creating any container.
         expected_user_args = mount_user_args(d, self.userns_mode)
         expected_user = expected_user_args[1] if expected_user_args else ""

@@ -461,6 +461,9 @@ def parse_inspect_contract(
     memory_limit = host.get("Memory")
     memory_swap = host.get("MemorySwap", 0)
     oom_kill_disable = host.get("OomKillDisable", False)
+    oom_score_adj = host.get("OomScoreAdj", 0)
+    memory_swappiness = host.get("MemorySwappiness", -1)
+    auto_remove = host.get("AutoRemove", False)
     nano_cpus = host.get("NanoCpus")
     pids_limit = host.get("PidsLimit")
 
@@ -475,7 +478,11 @@ def parse_inspect_contract(
         and memory_limit == mem_mb() * 1024 * 1024
         and isinstance(memory_swap, int) and not isinstance(memory_swap, bool)
         and memory_swap in (0, memory_limit * 2)
-        and oom_kill_disable is not True
+        and oom_kill_disable in (False, None)
+        and not isinstance(oom_kill_disable, (str, int))
+        and isinstance(oom_score_adj, int) and not isinstance(oom_score_adj, bool) and oom_score_adj == 0
+        and isinstance(memory_swappiness, int) and not isinstance(memory_swappiness, bool) and memory_swappiness == -1
+        and auto_remove is False
         and bounded_positive_int(nano_cpus, int(MAX_CPUS * 1_000_000_000))
         and nano_cpus == int(cpus() * 1_000_000_000)
         and bounded_positive_int(pids_limit, PIDS_LIMIT)

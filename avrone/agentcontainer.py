@@ -425,16 +425,21 @@ def parse_inspect_contract(
     labels = labels if isinstance(labels, dict) else {}
     env = config.get("Env")
     env = env if isinstance(env, list) and all(isinstance(x, str) for x in env) else []
-    security_options = host.get("SecurityOpt")
+    security_options_raw = host.get("SecurityOpt")
+    security_options_valid = (
+        isinstance(security_options_raw, list)
+        and all(isinstance(x, str) for x in security_options_raw)
+    )
     security_options = (
-        [x.lower() for x in security_options if isinstance(x, str)]
-        if isinstance(security_options, list) else []
+        [x.lower() for x in security_options_raw] if security_options_valid else []
     )
     cap_drop = host.get("CapDrop")
     cap_add = host.get("CapAdd")
     devices = host.get("Devices")
     device_requests = host.get("DeviceRequests")
     ports = host.get("PortBindings")
+    device_rules = host.get("DeviceCgroupRules")
+    volumes_from = host.get("VolumesFrom")
     restart = host.get("RestartPolicy")
     restart_name = restart.get("Name", "") if isinstance(restart, dict) else None
     network_mode = str(host.get("NetworkMode", "") or "").lower()
@@ -442,11 +447,16 @@ def parse_inspect_contract(
         str(host.get(key, "") or "").lower() in ("", "private")
         for key in ("PidMode", "IpcMode", "UTSMode", "CgroupnsMode")
     )
+    empty_list = lambda value: value is None or (isinstance(value, list) and value == [])
+    empty_mapping = lambda value: value is None or (isinstance(value, dict) and value == {})
     no_devices = (
-        not devices and not device_requests and not ports
-        and not host.get("PublishAllPorts") and not host.get("VolumesFrom")
-        and not host.get("DeviceCgroupRules")
-        and not str(host.get("UsernsMode", "") or "").strip()
+        empty_list(devices)
+        and empty_list(device_requests)
+        and empty_mapping(ports)
+        and empty_list(device_rules)
+        and empty_list(volumes_from)
+        and host.get("PublishAllPorts") in (False, None)
+        and host.get("UsernsMode") in ("", None)
     )
     no_privilege_escalation = (
         len(security_options) == 1
@@ -509,6 +519,9 @@ def parse_inspect_contract(
         safe
         and not cap_add
         and host.get("Privileged") is False
+        and security_options_valid
+        and cap_drop == ["ALL"]
+        and (cap_add is None or cap_add == [])
         and no_privilege_escalation
         and resource_limits_ok
         and (

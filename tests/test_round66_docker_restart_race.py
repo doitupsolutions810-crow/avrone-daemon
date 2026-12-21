@@ -25,7 +25,7 @@ class FakeDocker:
         op = argv[1]
         if op == "context":
             if argv[2] == "show":
-                return CommandResult(cmd, 0, "default\\n", "")
+                return CommandResult(cmd, 0, "default\n", "")
             return CommandResult(cmd, 0, '"unix:///var/run/docker.sock"', "")
         if op == "info":
             return CommandResult(cmd, 0, '["name=seccomp,profile=builtin"]', "")

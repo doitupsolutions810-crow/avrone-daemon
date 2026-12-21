@@ -46,13 +46,6 @@ def agent_execution_block_reason(ctx: Any) -> str | None:
             f"ERROR: agent execution is blocked because the active runner {kind!r} has no verified "
             "per-agent isolation adapter."
         )
-    userns_mode = str(getattr(runner, "userns_mode", "unknown") or "unknown").strip().lower()
-    if userns_mode not in {"rootful", "rootless"}:
-        return (
-            "ERROR: agent execution is blocked because Docker user-namespace mode is not verified; "
-            "private bind mounts cannot be assigned a safe container identity."
-        )
-
     agent_dir = getattr(ctx, "agent_dir", None)
     workspace = getattr(runner, "workspace", None) or getattr(settings, "workspace", None)
     if not isinstance(workspace, (str, Path)) or not isinstance(agent_dir, (str, Path)):
@@ -65,9 +58,16 @@ def agent_execution_block_reason(ctx: Any) -> str | None:
             "ERROR: agent execution is blocked because its workspace is not a verified "
             "workspace/agents/<id> directory."
         )
-    if agentcontainer.container_mode() == "persistent" or agentfs.docker_isolate():
-        return None
+    if not (agentcontainer.container_mode() == "persistent" or agentfs.docker_isolate()):
+        return (
+            "ERROR: agent execution is blocked because Docker is using the shared node container. "
+            "Enable the default AVRONE_AGENT_CONTAINER=persistent mode or AVRONE_AGENT_DOCKER_ISOLATE=1."
+        )
+    userns_mode = str(getattr(runner, "userns_mode", "unknown") or "unknown").strip().lower()
+    if userns_mode not in {"rootful", "rootless"}:
+        return (
+            "ERROR: agent execution is blocked because Docker user-namespace mode is not verified; "
+            "private bind mounts cannot be assigned a safe container identity."
+        )
+    return None
     return (
-        "ERROR: agent execution is blocked because Docker is using the shared node container. "
-        "Enable the default AVRONE_AGENT_CONTAINER=persistent mode or AVRONE_AGENT_DOCKER_ISOLATE=1."
-    )

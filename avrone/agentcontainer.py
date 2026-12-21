@@ -443,6 +443,21 @@ def parse_inspect_contract(
         and str(host.get("AppArmorProfile", "") or "").lower() != "unconfined"
         and str(host.get("Runtime", "") or "").lower() in ("", "runc")
     )
+    memory_limit = host.get("Memory")
+    nano_cpus = host.get("NanoCpus")
+    pids_limit = host.get("PidsLimit")
+
+    def bounded_positive_int(value: Any, maximum: int) -> bool:
+        return (
+            isinstance(value, int) and not isinstance(value, bool)
+            and 0 < value <= maximum
+        )
+
+    resource_limits_ok = (
+        bounded_positive_int(memory_limit, MAX_MEM_MB * 1024 * 1024)
+        and bounded_positive_int(nano_cpus, int(MAX_CPUS * 1_000_000_000))
+        and bounded_positive_int(pids_limit, PIDS_LIMIT)
+    )
 
     def last_env_value(name: str) -> str | None:
         values = [item.partition("=")[2] for item in env if item.startswith(name + "=")]
@@ -464,6 +479,7 @@ def parse_inspect_contract(
         and not cap_add
         and host.get("Privileged") is False
         and no_privilege_escalation
+        and resource_limits_ok
         and (
             network_mode in {"bridge", "default"} if allow_network else network_mode == "none"
         )

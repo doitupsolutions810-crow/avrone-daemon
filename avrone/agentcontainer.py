@@ -456,8 +456,11 @@ def parse_inspect_contract(
 
     resource_limits_ok = (
         bounded_positive_int(memory_limit, MAX_MEM_MB * 1024 * 1024)
+        and memory_limit == mem_mb() * 1024 * 1024
         and bounded_positive_int(nano_cpus, int(MAX_CPUS * 1_000_000_000))
+        and nano_cpus == int(cpus() * 1_000_000_000)
         and bounded_positive_int(pids_limit, PIDS_LIMIT)
+        and pids_limit == PIDS_LIMIT
     )
 
     def last_env_value(name: str) -> str | None:

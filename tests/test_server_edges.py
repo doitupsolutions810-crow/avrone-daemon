@@ -405,6 +405,8 @@ def test_local_runner_timeout_and_cwd(tmp_path):
 
 def test_docker_runner_argv_and_failure(tmp_path, monkeypatch):
     from avrone.sovereign import CommandResult, DockerRunner
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
     calls = []
     fail_first_run = {"value": True}
 

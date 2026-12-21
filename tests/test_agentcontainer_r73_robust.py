@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -147,7 +148,28 @@ def test_live_home_with_separator_in_path_not_foreign(tmp_path):
 
     async def ex(argv, timeout):
         if argv[:2] == ["docker", "inspect"]:
-            return NS(exit_code=0, stdout=f"true|{d.stat().st_uid}:{d.stat().st_gid}|{d.resolve()}\n".encode(), stderr=b"")
+            owner = d.stat()
+            record = {
+                "State": {"Running": True},
+                "Config": {
+                    "Image": "alpine:3",
+                    "User": f"{owner.st_uid}:{owner.st_gid}",
+                    "WorkingDir": "/agent",
+                    "Labels": {"avrone.agent-home": "1", "avrone.agent": "a"},
+                    "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
+                },
+                "HostConfig": {
+                    "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
+                    "Privileged": False, "NetworkMode": "none", "PidMode": "",
+                    "IpcMode": "private", "UTSMode": "", "CgroupnsMode": "private",
+                    "Devices": [], "DeviceRequests": [], "PortBindings": {},
+                    "RestartPolicy": {"Name": "no"},
+                },
+                "Mounts": [{
+                    "Type": "bind", "Source": str(d.resolve()), "Destination": "/agent", "RW": True,
+                }],
+            }
+            return NS(exit_code=0, stdout=json.dumps(record).encode(), stderr=b"")
         raise AssertionError(f"unexpected {argv}")
 
     pool = ac.AgentContainerPool(ex, "alpine:3", False, node="n", userns_mode="rootful")

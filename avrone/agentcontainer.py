@@ -310,6 +310,19 @@ _DEAD_RE = re.compile(r"Error(?: response from daemon)?:\s*(?:No such container|
                       r"(?:not running|paused|restarting))")
 
 
+def inspect_container_missing(res: Any) -> bool:
+    """True only for an explicit Docker no-such-object response.
+
+    Never treat permission, transport, daemon, or malformed inspect errors as proof that a
+    container is absent; callers must fail closed instead of removing/replacing an unknown home.
+    """
+    code = getattr(res, "exit_code", 0)
+    err = _text(getattr(res, "stderr", ""))
+    return code in (1, 125) and bool(
+        re.search(r"\\bNo such (?:object|container)\\b", err, re.IGNORECASE)
+    )
+
+
 def container_gone(res: Any, name: str) -> bool:
     """True when docker refused to run the command because the container is gone or stopped
     (daemon restart, OOM kill, someone ran `docker rm`). The command never started, so a retry
@@ -562,12 +575,11 @@ class AgentContainerPool:
                                    agent_id=d.name, userns_mode=self.userns_mode)
 
     async def ensure(self, agent_dir: Path) -> str:
-        """Name of a running home container for `agent_dir`, creating it if needed."""
+        """Name of a running, freshly verified home container for `agent_dir`."""
         requested = Path(agent_dir)
         if requested.is_symlink() or requested.parent.is_symlink():
             raise agentfs.AgentFSError("agent home and its immediate parent must not be symlinks")
         d = requested.resolve()
-        # Verify the bind-mount identity before inspecting, removing or creating any container.
         expected_user_args = mount_user_args(d, self.userns_mode)
         expected_user = expected_user_args[1] if expected_user_args else ""
         name = container_name(self.node, d.name)
@@ -575,62 +587,71 @@ class AgentContainerPool:
         async with self._lock:
             now = self.clock()
             home = self.homes.get(name)
-            force_recreate = False
-            if home is not None:
-                if home.agent_dir != d:  # round 60: never hand one agent's home to another dir
-                    raise ForeignContainer(f"container {name} is the home of {str(home.agent_dir)!r}, "
-                                           f"not {str(d)!r}")
-                if home.user != expected_user:
-                    # A host-side chown or a Docker userns-mode change invalidates the cached
-                    # container identity. Never kill a container while one of its commands runs.
-                    if home.active > 0:
-                        raise RuntimeError(
-                            f"agent {d.name!r} directory ownership changed while its container is active; "
-                            "retry after the running command finishes"
-                        )
-                    # Recreate only this verified agent's own idle home.
-                    self.homes.pop(name, None)
-                    await self._exec(rm_argv(name), 30)
-                    force_recreate = True
-                else:
-                    home.last_used, home.uses = now, home.uses + 1
-                    return name
-            res = (
-                None if force_recreate else await self._exec(inspect_argv(name), 30)
-            )
-            exists = not force_recreate and getattr(res, "exit_code", 1) == 0
-            running, src, configured_user, safe_to_adopt = (
-                parse_inspect_contract(
-                    getattr(res, "stdout", ""),
+            if home is not None and home.agent_dir != d:
+                raise ForeignContainer(
+                    f"container {name} is the home of {str(home.agent_dir)!r}, not {str(d)!r}"
+                )
+
+            # Inspect on every ensure(), including cache hits. The in-memory cache must never
+            # outlive the trust decision: another process may replace a same-named container or
+            # change its security/resource profile while this pool is still alive.
+            inspected = await self._exec(inspect_argv(name), 30)
+            exists = getattr(inspected, "exit_code", 1) == 0
+            if not exists and not inspect_container_missing(inspected):
+                err = textsafe.escape(" ".join(_text(getattr(inspected, "stderr", "")).split()))[:240]
+                raise RuntimeError(
+                    f"could not verify agent container {name}; refusing to recreate an uninspectable home: {err}"
+                )
+
+            if exists:
+                running, src, configured_user, safe_to_adopt = parse_inspect_contract(
+                    getattr(inspected, "stdout", ""),
                     image=self.image,
                     agent_id=d.name,
                     allow_network=self.allow_network,
                 )
-                if exists else (False, "", "", False)
-            )
-            if exists and src and not _same_dir(src, d):
-                # Never adopt or remove a container that belongs to another workspace.
-                raise ForeignContainer(f"container {name} mounts {src!r}, not {str(d)!r}: it belongs to "
-                                       f"another workspace on this host; set AVRONE_NODE_ID to tell them apart")
-            if exists and not src:
-                raise ForeignContainer(f"container {name} has no verifiable /agent mount")
-            if exists and running and not safe_to_adopt:
-                # Do not adopt or kill a running same-name container with an unverifiable security
-                # profile, even when its /agent mount happens to point at this agent's directory.
-                raise ForeignContainer(f"container {name} has unverified mounts or security settings")
-            if exists and running and configured_user != expected_user:
-                # The mount and security profile are sound; only the host owner identity changed.
-                # Recreate this verified container rather than running under the stale UID:GID.
-                running = False
-            if not running:
-                if not force_recreate:
-                    await self._exec(rm_argv(name), 30)  # a stopped leftover with that name
-                res = await self._exec(self.run_argv(d), 300)
-                if getattr(res, "exit_code", 1) != 0:
-                    # round 73: raw stderr (bytes repr, ANSI, newlines) went straight into the message
-                    err = textsafe.escape(" ".join(_text(getattr(res, "stderr", "")).split()))[:300]
-                    raise RuntimeError(f"could not start agent container {name}: {err}")
-                self.created += 1
+                if not src:
+                    raise ForeignContainer(f"container {name} has no verifiable /agent mount")
+                if not _same_dir(src, d):
+                    raise ForeignContainer(
+                        f"container {name} mounts {src!r}, not {str(d)!r}: it belongs to "
+                        "another workspace on this host; set AVRONE_NODE_ID to tell them apart"
+                    )
+                if not safe_to_adopt:
+                    raise ForeignContainer(
+                        f"container {name} has unverified mounts or security settings"
+                    )
+            else:
+                running, configured_user = False, ""
+
+            if home is not None and home.active > 0 and (
+                not running or configured_user != expected_user
+            ):
+                raise RuntimeError(
+                    f"agent {d.name!r} container changed or stopped while a command is active; "
+                    "retry after the running command finishes"
+                )
+
+            if running and configured_user == expected_user:
+                if home is None:
+                    self.homes[name] = _Home(name, d, now, created=now, uses=1, user=expected_user)
+                else:
+                    home.last_used, home.uses = now, home.uses + 1
+                    # The inspect result, not an old cached assumption, authorizes this reuse.
+                    home.user = expected_user
+                return name
+
+            # A stopped but fully verified home, or a verified home with an old UID:GID, may be
+            # replaced. A missing container is also safe to recreate, but only after the explicit
+            # not-found response above. Never rm a foreign or uninspectable container.
+            if exists:
+                await self._exec(rm_argv(name), 30)
+            self.homes.pop(name, None)
+            res = await self._exec(self.run_argv(d), 300)
+            if getattr(res, "exit_code", 1) != 0:
+                err = textsafe.escape(" ".join(_text(getattr(res, "stderr", "")).split()))[:300]
+                raise RuntimeError(f"could not start agent container {name}: {err}")
+            self.created += 1
             self.homes[name] = _Home(name, d, now, created=now, uses=1, user=expected_user)
             return name
 

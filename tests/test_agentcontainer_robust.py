@@ -763,11 +763,11 @@ def test_docker_context_probe_respects_environment_precedence():
 
 @pytest.mark.parametrize("raw,want", [
     ("default", "default"),
-    (" local-dev\\n", "local-dev"),
-    (b"local-dev\\n", "local-dev"),
+    (" local-dev\n", "local-dev"),
+    (b"local-dev\n", "local-dev"),
     ("", ""),
-    ("default\\nremote", ""),
-    ("bad\\x00context", ""),
+    ("default\nremote", ""),
+    ("bad\x00context", ""),
     ("x" * 129, ""),
 ])
 def test_parse_docker_context_name_is_bounded_and_unambiguous(raw, want):

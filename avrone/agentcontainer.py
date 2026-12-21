@@ -124,7 +124,7 @@ def docker_context_probe_argv(env: Mapping[str, str] | None = None) -> list[str]
     context = str(source.get("DOCKER_CONTEXT", "") or "").strip()
     host = str(source.get("DOCKER_HOST", "") or "").strip()
     if context:
-        return ["docker", "context", "inspect", context, "--format", DOCKER_CONTEXT_FORMAT]
+        return docker_context_inspect_argv(context)
     if host:
         return None
     return ["docker", "context", "show"]

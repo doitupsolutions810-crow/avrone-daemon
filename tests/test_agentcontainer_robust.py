@@ -729,6 +729,7 @@ def test_parse_inspect_contract_bounds_large_and_deep_json():
         (None, False),
         ("unix://relative/path", False),
         ("unix:///run/docker.sock?proxy=remote", False),
+        ("unix:///run/docker.sock\\nssh://remote", False),
         ("file:///var/run/docker.sock", False),
         (" " * 5000, False),
     ],

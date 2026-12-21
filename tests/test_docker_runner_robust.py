@@ -24,7 +24,11 @@ S=$FAKE_DOCKER_STATE; echo "$*" >> "$S/log"
 sub=$1; shift
 case "$sub" in
   context)
-    printf '"%s"\\n' "${FAKE_DOCKER_CONTEXT_ENDPOINT:-unix:///var/run/docker.sock}"
+    case "$1" in
+      show) echo "${FAKE_DOCKER_CONTEXT_NAME:-default}";;
+      inspect) printf '"%s"\\n' "${FAKE_DOCKER_CONTEXT_ENDPOINT:-unix:///var/run/docker.sock}";;
+      *) echo "unexpected context subcommand" >&2; exit 2;;
+    esac
     exit 0;;
   info)
     case "$FAKE_DOCKER_USERNS" in

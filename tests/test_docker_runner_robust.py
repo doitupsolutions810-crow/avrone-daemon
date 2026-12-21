@@ -254,6 +254,7 @@ def test_isolated_run_removed_on_cancel(tmp_path, monkeypatch):
     monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")
     monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", "1")
     s = _settings(tmp_path); r = DockerRunner(s)
+    r.userns_mode = "rootful"  # cancellation test invokes the isolated argv helper without start()
     calls = []
 
     async def fake_exec(argv, cmd, timeout, cwd=None, env=None):
@@ -376,7 +377,7 @@ def test_rootless_docker_maps_default_container_root_to_agent_owner(tmp_path, fa
     run(runner.start())
     directory = agentfs.agent_dir(runner.workspace, "Coder")
     result = run(runner.run("echo rootless-ok", cwd=directory))
-    assert result.exit_code == 0 and result.stdout == "rootless-ok\\n"
+    assert result.exit_code == 0 and result.stdout == "rootless-ok\n"
     assert runner.userns_mode == "rootless"
     home_run = next(line for line in fake.log() if line.startswith("run -d --name avrone-agent-"))
     assert "--user 0:0" in home_run

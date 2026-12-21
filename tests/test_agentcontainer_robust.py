@@ -43,6 +43,9 @@ class Docker:
                 "Env": self.envs.get(name, ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"]),
             },
             "HostConfig": {
+                "Memory": 536870912,
+                "NanoCpus": 1000000000,
+                "PidsLimit": 512,
                 "SecurityOpt": ["no-new-privileges"],
                 "CapDrop": ["ALL"],
                 "CapAdd": [],
@@ -557,6 +560,13 @@ def test_pool_rejects_symlinked_agents_parent_before_resolution(tmp_path):
         "host_userns",
         "shared_network_namespace",
         "custom_network",
+        "unbounded_memory",
+        "excessive_memory",
+        "boolean_memory",
+        "unbounded_cpu",
+        "excessive_cpu",
+        "unbounded_pids",
+        "excessive_pids",
         "wrong_image",
         "wrong_agent_label",
         "wrong_home_env",
@@ -615,6 +625,20 @@ def test_pool_never_adopts_running_container_with_weakened_profile(ws, mutation)
             record["HostConfig"]["NetworkMode"] = "container:other"
         elif mutation == "custom_network":
             record["HostConfig"]["NetworkMode"] = "agent-private-net"
+        elif mutation == "unbounded_memory":
+            record["HostConfig"]["Memory"] = 0
+        elif mutation == "excessive_memory":
+            record["HostConfig"]["Memory"] = (C.MAX_MEM_MB + 1) * 1024 * 1024
+        elif mutation == "boolean_memory":
+            record["HostConfig"]["Memory"] = True
+        elif mutation == "unbounded_cpu":
+            record["HostConfig"]["NanoCpus"] = 0
+        elif mutation == "excessive_cpu":
+            record["HostConfig"]["NanoCpus"] = int(C.MAX_CPUS * 1_000_000_000) + 1
+        elif mutation == "unbounded_pids":
+            record["HostConfig"]["PidsLimit"] = -1
+        elif mutation == "excessive_pids":
+            record["HostConfig"]["PidsLimit"] = C.PIDS_LIMIT + 1
         elif mutation == "wrong_image":
             record["Config"]["Image"] = "alpine:latest"
         elif mutation == "wrong_agent_label":
@@ -644,6 +668,7 @@ def test_parse_inspect_contract_rejects_extra_mount_and_privileged_state(tmp_pat
             "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
         },
         "HostConfig": {
+            "Memory": 536870912, "NanoCpus": 1000000000, "PidsLimit": 512,
             "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
             "Privileged": False, "NetworkMode": "none", "PidMode": "", "IpcMode": "private",
             "UTSMode": "", "CgroupnsMode": "private", "Devices": [],
@@ -681,6 +706,7 @@ def test_parse_inspect_contract_requires_bridge_when_agent_network_is_enabled(tm
             "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
         },
         "HostConfig": {
+            "Memory": 536870912, "NanoCpus": 1000000000, "PidsLimit": 512,
             "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
             "Privileged": False, "NetworkMode": "bridge", "PidMode": "", "IpcMode": "private",
             "UTSMode": "", "CgroupnsMode": "private", "Devices": [],

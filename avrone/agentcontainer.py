@@ -225,6 +225,9 @@ def launcher(cmd: str, timeout: float | None = None) -> list[str]:
     return ["sh", "-c", GUARD, str(max(0, secs) + DEADLINE_SLACK if secs > 0 else 0), cmd]
 
 
+MAX_DOCKER_INSPECT_CHARS = 1_000_000
+
+
 _DEAD_RE = re.compile(r"Error(?: response from daemon)?:\s*(?:No such container|[Cc]ontainer \S+ is "
                       r"(?:not running|paused|restarting))")
 
@@ -287,12 +290,16 @@ def parse_inspect_contract(
     no-new-privileges, network and namespace settings, and absence of devices/ports.
     """
     if isinstance(stdout, (bytes, bytearray)):
+        if len(stdout) > MAX_DOCKER_INSPECT_CHARS:
+            return False, "", "", False
         raw = bytes(stdout).decode("utf-8", "replace")
     else:
         raw = str(stdout or "")
+        if len(raw) > MAX_DOCKER_INSPECT_CHARS:
+            return False, "", "", False
     try:
         record = json.loads(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         running, source, user = parse_inspect_details(raw)
         return running, source, user, False
     if not isinstance(record, dict):

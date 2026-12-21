@@ -610,7 +610,18 @@ class AgentContainerPool:
         requested = Path(agent_dir)
         if requested.is_symlink() or requested.parent.is_symlink():
             raise agentfs.AgentFSError("agent home and its immediate parent must not be symlinks")
-        d = requested.resolve()
+        if requested.parent.name != agentfs.AGENTS_SUBDIR:
+            raise agentfs.AgentFSError("agent home must be a direct child of workspace/agents")
+        if agentfs.sanitize_agent_id(requested.name) != requested.name:
+            raise agentfs.AgentFSError("agent home path does not have a canonical agent ID")
+        try:
+            parent = requested.parent.resolve(strict=True)
+            d = requested.resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise agentfs.AgentFSError("agent home path cannot be resolved safely") from None
+        if (d.parent != parent or not d.is_dir()
+                or d.is_symlink()):
+            raise agentfs.AgentFSError("agent home must be a real directory directly under workspace/agents")
         expected_user_args = mount_user_args(d, self.userns_mode)
         expected_user = expected_user_args[1] if expected_user_args else ""
         name = container_name(self.node, d.name)

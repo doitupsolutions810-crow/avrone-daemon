@@ -389,7 +389,6 @@ def test_real_docker_refuses_same_name_home_with_extra_host_mount(tmp_path):
     home = agentfs.agent_dir(workspace, agent_id)
     node = "tamper-test-" + uuid.uuid4().hex[:8]
     name = agentcontainer.container_name(node, agent_id)
-    owner_args = agentcontainer.mount_user_args(home, userns_mode)
     argv = agentcontainer.persistent_run_argv(
         name, home, image, allow_network=False, agent_id=agent_id, userns_mode=userns_mode
     )

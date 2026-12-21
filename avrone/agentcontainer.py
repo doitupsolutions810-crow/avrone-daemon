@@ -31,6 +31,7 @@ import os
 import re
 import stat
 import socket
+from urllib.parse import urlsplit
 import unicodedata
 import time
 from dataclasses import dataclass, field
@@ -108,6 +109,57 @@ def container_name(node: str, agent_id: str) -> str:
     """Docker-safe, deterministic name for one agent's home container."""
     n = _NAME_BAD.sub("-", str(node).lower()).strip("-.")[:40] or "node"
     return f"{NAME_PREFIX}-{n}-{agentfs.sanitize_agent_id(agent_id)}"
+
+
+DOCKER_CONTEXT_FORMAT = "{{json .Endpoints.docker.Host}}"
+
+
+def docker_context_inspect_argv(env: Mapping[str, str] | None = None) -> list[str] | None:
+    """Return a context-inspect command, or None when DOCKER_HOST is the active override.
+
+    Docker precedence: DOCKER_CONTEXT overrides DOCKER_HOST. Without an explicit context,
+    a non-empty DOCKER_HOST overrides the persisted current context.
+    """
+    source = os.environ if env is None else env
+    context = str(source.get("DOCKER_CONTEXT", "") or "").strip()
+    host = str(source.get("DOCKER_HOST", "") or "").strip()
+    if context:
+        return ["docker", "context", "inspect", context, "--format", DOCKER_CONTEXT_FORMAT]
+    if host:
+        return None
+    return ["docker", "context", "inspect", "--format", DOCKER_CONTEXT_FORMAT]
+
+
+def parse_docker_context_endpoint(stdout: Any) -> str:
+    """Extract a Docker context endpoint from the JSON string emitted by context inspect."""
+    if isinstance(stdout, (bytes, bytearray)):
+        raw = bytes(stdout).decode("utf-8", "replace")
+    else:
+        raw = str(stdout or "")
+    try:
+        endpoint = json.loads(raw)
+    except (TypeError, ValueError):
+        endpoint = raw.strip()
+    return endpoint.strip() if isinstance(endpoint, str) else ""
+
+
+def docker_endpoint_is_local(endpoint: Any) -> bool:
+    """Only allow local Unix sockets and Windows named pipes for bind-mount isolation.
+
+    Remote TCP/SSH/HTTP contexts execute the Docker daemon on another machine, where local
+    workspace paths and UID/GID values do not describe the daemon host.
+    """
+    if not isinstance(endpoint, str) or not endpoint or len(endpoint) > 4096:
+        return False
+    try:
+        parsed = urlsplit(endpoint.strip())
+    except ValueError:
+        return False
+    if parsed.scheme == "unix":
+        return not parsed.netloc and parsed.path.startswith("/") and not parsed.query and not parsed.fragment
+    if parsed.scheme == "npipe":
+        return not parsed.netloc and parsed.path.startswith("//") and not parsed.query and not parsed.fragment
+    return False
 
 
 def docker_userns_mode(security_options: Any) -> str:

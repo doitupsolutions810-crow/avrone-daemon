@@ -694,6 +694,7 @@ def test_parse_inspect_contract_rejects_extra_mount_and_privileged_state(tmp_pat
         },
         "Mounts": [{
             "Type": "bind", "Source": str(private), "Destination": "/agent", "RW": True,
+            "Propagation": "rprivate",
         }],
     }
     running, src, user, safe = C.parse_inspect_contract(
@@ -732,6 +733,7 @@ def test_parse_inspect_contract_requires_bridge_when_agent_network_is_enabled(tm
         },
         "Mounts": [{
             "Type": "bind", "Source": str(private), "Destination": "/agent", "RW": True,
+            "Propagation": "rprivate",
         }],
     }
     result = C.parse_inspect_contract(

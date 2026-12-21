@@ -94,7 +94,10 @@ def sanitize_agent_id(raw: object) -> str:
 
 
 def agents_root(workspace: Path) -> Path:
-    return resolve(workspace) / AGENTS_SUBDIR
+    root = resolve(workspace) / AGENTS_SUBDIR
+    if root.is_symlink():
+        raise AgentFSError("agents root must not be a symlink")
+    return root
 
 
 def agent_dir(workspace: Path, agent_id: object, create: bool = True) -> Path:
@@ -120,15 +123,25 @@ def agent_dir(workspace: Path, agent_id: object, create: bool = True) -> Path:
 
 
 def is_agent_dir(workspace: Path, path: Path | None) -> bool:
-    """True if `path` is exactly one confined agent dir (workspace/agents/<id>)."""
+    """True only for a real, direct child of workspace/agents (never a symlink alias)."""
     if path is None:
         return False
     try:
-        rp = resolve(path)
         root = agents_root(workspace)
-    except AgentFSError:
+        requested = Path(path).absolute()
+        # Resolve-after-check alone is unsafe: a symlink from agents/alpha to agents/beta
+        # resolves to another perfectly valid agent directory and passes a parent/name test.
+        if requested.parent != root or requested.is_symlink():
+            return False
+        rp = resolve(requested)
+        return (
+            rp == requested
+            and rp.parent == root
+            and rp.is_dir()
+            and sanitize_agent_id(rp.name) == rp.name
+        )
+    except (AgentFSError, OSError, RuntimeError, ValueError):
         return False
-    return rp.parent == root and sanitize_agent_id(rp.name) == rp.name
 
 
 def confine(base: Path, rel: object) -> Path:

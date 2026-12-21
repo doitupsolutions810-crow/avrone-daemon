@@ -365,17 +365,28 @@ class DockerRunner(Runner):
     async def start(self) -> None:
         # Private bind mounts are meaningful only when the daemon runs on this host. A remote
         # Docker context would interpret workspace paths and numeric UIDs on another machine.
-        context_argv = agentcontainer.docker_context_inspect_argv()
+        context_argv = agentcontainer.docker_context_probe_argv()
         if context_argv is None:
             endpoint = os.environ.get("DOCKER_HOST", "").strip()
         else:
-            context = await self._exec(
-                context_argv, "docker context endpoint", 30,
-            )
-            endpoint = (
-                agentcontainer.parse_docker_context_endpoint(context.stdout)
-                if getattr(context, "exit_code", 1) == 0 else ""
-            )
+            context = await self._exec(context_argv, "docker context selection", 30)
+            if getattr(context, "exit_code", 1) != 0:
+                endpoint = ""
+            elif os.environ.get("DOCKER_CONTEXT", "").strip():
+                endpoint = agentcontainer.parse_docker_context_endpoint(context.stdout)
+            else:
+                context_name = agentcontainer.parse_docker_context_name(context.stdout)
+                if context_name:
+                    inspected = await self._exec(
+                        agentcontainer.docker_context_inspect_argv(context_name),
+                        "docker context endpoint", 30,
+                    )
+                    endpoint = (
+                        agentcontainer.parse_docker_context_endpoint(inspected.stdout)
+                        if getattr(inspected, "exit_code", 1) == 0 else ""
+                    )
+                else:
+                    endpoint = ""
         if not agentcontainer.docker_endpoint_is_local(endpoint):
             self.userns_mode = "unknown"
             raise RuntimeError(

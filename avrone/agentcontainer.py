@@ -36,7 +36,7 @@ import unicodedata
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Mapping
 
 from . import agentfs, textsafe
 

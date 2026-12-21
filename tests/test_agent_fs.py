@@ -231,6 +231,7 @@ def test_docker_isolated_mounts_agent_volume(tmp_path, monkeypatch):
     monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", "1")
     s = _settings(tmp_path, allow_network=False, docker_image="python:3.12-slim")
     r = DockerRunner(s)
+    r.userns_mode = "rootful"
     d = agentfs.agent_dir(s.workspace, "Coder")
     argv = r.exec_argv("make", r._agent_cwd(d))
     assert argv[:3] == ["docker", "run", "--rm"]
@@ -266,3 +267,20 @@ def test_docker_run_passes_argv_without_docker(tmp_path, monkeypatch):
     assert "/workspace/agents/w" in got["argv"]
     with pytest.raises(agentfs.AgentFSError):
         run(r.run("echo hi", cwd=tmp_path))
+
+def test_is_agent_dir_rejects_symlink_aliases_to_valid_agent_dirs(tmp_path):
+    ws = tmp_path / "ws"
+    alpha = agentfs.agent_dir(ws, "alpha")
+    beta = agentfs.agent_dir(ws, "beta")
+    root = agentfs.agents_root(ws)
+
+    direct_alias = root / "alpha-alias"
+    direct_alias.symlink_to(beta, target_is_directory=True)
+    assert not agentfs.is_agent_dir(ws, direct_alias)
+
+    parent_alias = tmp_path / "agents-alias"
+    parent_alias.symlink_to(root, target_is_directory=True)
+    assert not agentfs.is_agent_dir(ws, parent_alias / "alpha")
+
+    assert agentfs.is_agent_dir(ws, alpha)
+

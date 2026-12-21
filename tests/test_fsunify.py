@@ -323,6 +323,7 @@ def test_python_runner_without_cwd_falls_back(env):
     seen = []
 
     class OldRunner:
+        kind = "local"  # legacy fake intentionally exercises the explicit test-only host fallback
         workspace = env.ws
 
         async def run(self, cmd, timeout=None):
@@ -341,6 +342,7 @@ def test_python_docker_paths(env, monkeypatch, isolate):
     monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")  # exercise legacy shared/per-command paths
     monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", isolate)
     r = DockerRunner(env.s)
+    r.userns_mode = "rootful"
     calls = []
 
     async def fake_exec(argv, cmd, timeout, cwd=None, env_=None, **kw):
@@ -351,6 +353,14 @@ def test_python_docker_paths(env, monkeypatch, isolate):
     monkeypatch.setattr(r, "_exec", fake_exec)
     core = SimpleNamespace(settings=env.s, runner=r, codex=env.codex)
     ctx = SimpleNamespace(**{**vars(env.ctx), "core": core})
+    if isolate == "0":
+        assert call(env, "python", ctx=ctx, code="print(1)").startswith(
+            "ERROR: agent execution is blocked because Docker is using the shared node container."
+        )
+        assert calls == []
+        assert not list(env.dir.glob(".snippet_*"))
+        return
+
     assert call(env, "python", ctx=ctx, code="print(1)") == "docker ok"
     argv, present = calls[0]
     assert len(present) == 1 and argv[-1] == f"python3 {present[0]}"

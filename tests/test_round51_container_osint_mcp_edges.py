@@ -51,8 +51,36 @@ class Docker:
         return [a[1] for a in self.calls]
 
 
+def _inspect_record(path: Path, user: str, agent_id: str, *, running: bool = True):
+    return json.dumps({
+        "State": {"Running": running},
+        "Config": {
+            "Image": "img",
+            "User": user,
+            "WorkingDir": "/agent",
+            "Entrypoint": ["sleep"],
+            "Cmd": ["infinity"],
+            "Labels": {"avrone.agent-home": "1", "avrone.agent": agent_id},
+            "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
+        },
+        "HostConfig": {
+            "Memory": ac.mem_mb() * 1024 * 1024, "NanoCpus": int(ac.cpus() * 1_000_000_000), "PidsLimit": ac.PIDS_LIMIT,
+            "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
+            "Privileged": False, "NetworkMode": "none", "PidMode": "",
+            "IpcMode": "private", "UTSMode": "", "CgroupnsMode": "private",
+            "Devices": [], "DeviceRequests": [], "PortBindings": {},
+            "RestartPolicy": {"Name": "no"},
+        },
+        "Mounts": [{
+            "Type": "bind", "Source": str(path), "Destination": "/agent", "RW": True, "Propagation": "rprivate",
+        }],
+    })
+
+
 def _pool(fake, tmp_path):
-    return ac.AgentContainerPool(fake, "img", False, node="n1", clock=lambda: 100.0, idle=600)
+    return ac.AgentContainerPool(
+        fake, "img", False, node="n1", clock=lambda: 100.0, idle=600, userns_mode="rootful"
+    )
 
 
 @pytest.mark.parametrize("state", ["true", "false"])
@@ -61,22 +89,29 @@ def test_foreign_container_is_neither_adopted_nor_removed(tmp_path, state):
     other = tmp_path / "ws2" / "agents" / "coder"
     mine.mkdir(parents=True)
     other.mkdir(parents=True)
-    fake = Docker(f"{state}|{other.resolve()}")
+    owner = mine.stat()
+    fake = Docker(_inspect_record(other.resolve(), f"{owner.st_uid}:{owner.st_gid}", "coder", running=state == "true"))
     pool = _pool(fake, tmp_path)
     with pytest.raises(ac.ForeignContainer):
         run(pool.ensure(mine))
     assert fake.verbs() == ["inspect"] and pool.homes == {}
 
 
-def test_own_container_adopted_and_old_output_still_accepted(tmp_path):
+def test_owned_container_requires_modern_mount_and_user_provenance(tmp_path):
     mine = tmp_path / "agents" / "coder"
     mine.mkdir(parents=True)
-    fake = Docker(f"true|{mine.resolve()}")
+    owner = mine.stat()
+    fake = Docker(_inspect_record(mine.resolve(), f"{owner.st_uid}:{owner.st_gid}", "coder"))
     assert run(_pool(fake, tmp_path).ensure(mine)).endswith("coder") and fake.verbs() == ["inspect"]
-    fake2 = Docker("true")  # pre-v0.44 format / older docker: no mount reported
-    run(_pool(fake2, tmp_path).ensure(mine))
+
+    # Legacy output without both mount and configured user is not safe to adopt or remove.
+    fake2 = Docker("true")
+    with pytest.raises(ac.ForeignContainer, match="no verifiable /agent mount"):
+        run(_pool(fake2, tmp_path).ensure(mine))
     assert fake2.verbs() == ["inspect"]
-    fake3 = Docker(f"false|{mine.resolve()}")  # our own stopped leftover: replaced as before
+
+    # A stopped but fully identified container owned by this exact home can be replaced.
+    fake3 = Docker(_inspect_record(mine.resolve(), f"{owner.st_uid}:{owner.st_gid}", "coder", running=False))
     run(_pool(fake3, tmp_path).ensure(mine))
     assert fake3.verbs() == ["inspect", "rm", "run"]
 
@@ -86,7 +121,7 @@ def test_parse_inspect():
     assert ac.parse_inspect("TRUE") == (True, "")
     assert ac.parse_inspect(None) == (False, "")
     assert ac.parse_inspect("false|") == (False, "")
-    assert "/agent" in ac.inspect_argv("c")[3]
+    assert ac.inspect_argv("c") == ["docker", "inspect", "--format", "{{json .}}", "c"]
 
 
 @pytest.mark.parametrize("t", [float("inf"), 10**400, float("-inf"), float("nan"), "x", None, -3])
@@ -111,7 +146,7 @@ def test_hardening_junk_limits(mem, cpu):
 def test_idle_junk(tmp_path, idle):
     now = [0.0]
     fake = Docker(None)
-    pool = ac.AgentContainerPool(fake, "img", False, node="n", clock=lambda: now[0], idle=idle)
+    pool = ac.AgentContainerPool(fake, "img", False, node="n", clock=lambda: now[0], idle=idle, userns_mode="rootful")
     d = tmp_path / "a"
     d.mkdir()
     run(pool.ensure(d))

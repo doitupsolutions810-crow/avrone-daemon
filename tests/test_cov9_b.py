@@ -113,5 +113,5 @@ def test_reap_and_close_survive_rm_errors(tmp_path):
         reaped = await pool.reap_idle()
         await pool.close()
         return reaped
-    assert asyncio.run(go()) == ["c1"]
+    assert asyncio.run(go()) == []
     assert pool.reaped == 0 and pool.homes == {}

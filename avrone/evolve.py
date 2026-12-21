@@ -136,8 +136,32 @@ def _emit(ctx: "AgentContext", kind: str, **data: Any) -> None:
 
 
 async def _sh(ctx: "AgentContext", cmd: str, cwd: Path, timeout: int = 600):
-    # quoted: an external drive like "/Volumes/My Passport" used to split into `cd /Volumes/My`
-    return await ctx.core.runner.run(f"cd {shlex.quote(str(cwd))} && {cmd}", timeout=timeout)
+    runner = ctx.core.runner
+    # Proposal worktrees live under data_dir/evolve. Run all commands inside them in a
+    # disposable, restricted build container that mounts only that worktree.
+    try:
+        worktree_root = (Path(ctx.core.settings.data_dir) / "evolve").resolve()
+        candidate = Path(cwd).resolve(strict=True)
+        is_worktree = candidate.parent == worktree_root and (
+            candidate.name.startswith("wt-") or candidate.name.startswith(".tmp-wt-")
+        )
+    except (OSError, RuntimeError):
+        is_worktree = False
+    if is_worktree:
+        if getattr(runner, "kind", "") == "docker" and callable(getattr(runner, "run_build", None)):
+            return await runner.run_build(cmd, candidate, timeout=timeout)
+        from .agentexec import host_execution_override
+        if getattr(runner, "kind", "") == "local" and host_execution_override():
+            return await runner.run(f"cd {shlex.quote(str(candidate))} && {cmd}", timeout=timeout)
+        from .sovereign import CommandResult
+        return CommandResult(cmd, -1, "", "refused: evolve tests require the isolated Docker build adapter")
+    # The only command run from the source checkout is the fixed internal git-clone step.
+    if getattr(runner, "kind", "") == "local":
+        from .agentexec import host_execution_override
+        if not host_execution_override():
+            from .sovereign import CommandResult
+            return CommandResult(cmd, -1, "", "refused: LocalRunner host execution is disabled for agents")
+    return await runner.run(f"cd {shlex.quote(str(cwd))} && {cmd}", timeout=timeout)
 
 
 def _meta_path(ctx: "AgentContext", pid: str) -> Path:
@@ -460,6 +484,10 @@ async def _propose_once(ctx: "AgentContext", goal: str, edits: list, test_cmd: s
 async def t_evolve_propose(ctx: "AgentContext", args: dict[str, Any]) -> str:
     if _denied():
         return DENIED_MSG
+    if getattr(ctx.core.runner, "kind", "") == "local":
+        from .agentexec import host_execution_override
+        if not host_execution_override():
+            return "ERROR: self-evolution is blocked on LocalRunner; configure Docker or explicitly opt in to host execution."
     goal = str(args.get("goal", "")).strip()
     edits = args.get("edits")
     if not goal or not isinstance(edits, list) or not edits:

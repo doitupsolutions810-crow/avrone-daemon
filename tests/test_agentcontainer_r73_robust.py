@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -107,7 +108,7 @@ class FakeExec:
 def _ensure(tmp_path, res):
     d = tmp_path / "agents" / "a"
     d.mkdir(parents=True)
-    pool = ac.AgentContainerPool(FakeExec(res), "alpine:3", False, node="n")
+    pool = ac.AgentContainerPool(FakeExec(res), "alpine:3", False, node="n", userns_mode="rootful")
     return asyncio.run(pool.ensure(d))
 
 
@@ -147,9 +148,33 @@ def test_live_home_with_separator_in_path_not_foreign(tmp_path):
 
     async def ex(argv, timeout):
         if argv[:2] == ["docker", "inspect"]:
-            return NS(exit_code=0, stdout=f"true|{d.resolve()}\n".encode(), stderr=b"")
+            owner = d.stat()
+            record = {
+                "State": {"Running": True},
+                "Config": {
+                    "Image": "alpine:3",
+                    "User": f"{owner.st_uid}:{owner.st_gid}",
+                    "WorkingDir": "/agent",
+                    "Entrypoint": ["sleep"],
+                    "Cmd": ["infinity"],
+                    "Labels": {"avrone.agent-home": "1", "avrone.agent": "a"},
+                    "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
+                },
+                "HostConfig": {
+                    "Memory": ac.mem_mb() * 1024 * 1024, "NanoCpus": int(ac.cpus() * 1_000_000_000), "PidsLimit": ac.PIDS_LIMIT,
+                    "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
+                    "Privileged": False, "NetworkMode": "none", "PidMode": "",
+                    "IpcMode": "private", "UTSMode": "", "CgroupnsMode": "private",
+                    "Devices": [], "DeviceRequests": [], "PortBindings": {},
+                    "RestartPolicy": {"Name": "no"},
+                },
+                "Mounts": [{
+                    "Type": "bind", "Source": str(d.resolve()), "Destination": "/agent", "RW": True, "Propagation": "rprivate",
+                }],
+            }
+            return NS(exit_code=0, stdout=json.dumps(record).encode(), stderr=b"")
         raise AssertionError(f"unexpected {argv}")
 
-    pool = ac.AgentContainerPool(ex, "alpine:3", False, node="n")
+    pool = ac.AgentContainerPool(ex, "alpine:3", False, node="n", userns_mode="rootful")
     assert asyncio.run(pool.ensure(d)) == "avrone-agent-n-a"
     assert pool.created == 0

@@ -284,7 +284,8 @@ def run(coro):
 def tctx(tmp_path, **settings):
     s = SimpleNamespace(agents_can_shell=True, allow_network=True, max_spawn_depth=2, **settings)
     from avrone.sovereign import CommandResult
-    runner = SimpleNamespace(workspace=tmp_path, run=AsyncMock(return_value=CommandResult("c", 0, "out", "")))
+    runner = SimpleNamespace(kind="local", workspace=tmp_path,
+                             run=AsyncMock(return_value=CommandResult("c", 0, "out", "")))
     core = SimpleNamespace(settings=s, runner=runner, run_agent=AsyncMock(return_value="sub done"))
     return SimpleNamespace(core=core, depth=0, run_id="r", name="Lead-1")
 
@@ -404,20 +405,36 @@ def test_local_runner_timeout_and_cwd(tmp_path):
 
 def test_docker_runner_argv_and_failure(tmp_path, monkeypatch):
     from avrone.sovereign import CommandResult, DockerRunner
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
     calls = []
-    results = [CommandResult("x", 1, "", "no daemon")]
+    fail_first_run = {"value": True}
 
     async def fake_exec(self, argv, cmd, timeout, cwd=None):
         calls.append(argv)
-        return results.pop(0) if results else CommandResult(cmd, 0, "ok", "")
+        if argv[1] == "context":
+            if argv[2] == "show":
+                return CommandResult(cmd, 0, "default\n", "")
+            return CommandResult(cmd, 0, '"unix:///var/run/docker.sock"', "")
+        if argv[1] == "info":
+            return CommandResult(cmd, 0, '["name=seccomp,profile=builtin"]', "")
+        if argv[1] == "run" and fail_first_run["value"]:
+            fail_first_run["value"] = False
+            return CommandResult("x", 1, "", "no daemon")
+        return CommandResult(cmd, 0, "ok", "")
     monkeypatch.setattr(DockerRunner, "_exec", fake_exec)
     d = DockerRunner(rsettings(tmp_path))
     with pytest.raises(RuntimeError, match="no daemon"):
         run(d.start())
-    assert "--network" in calls[0] and calls[0][-3:] == ["img", "sleep", "infinity"]
+    assert calls[0][:3] == ["docker", "context", "show"]
+    assert calls[1][:4] == ["docker", "context", "inspect", "default"]
+    assert calls[2][1] == "info"
+    assert "--network" in calls[3] and calls[3][-3:] == ["img", "sleep", "infinity"]
     d2 = DockerRunner(rsettings(tmp_path, allow_network=True))
     run(d2.start())
-    assert "--network" not in calls[-1]
+    assert calls[-4][:3] == ["docker", "context", "show"]
+    assert calls[-3][:4] == ["docker", "context", "inspect", "default"]
+    assert calls[-2][1] == "info" and "--network" not in calls[-1]
     assert run(d2.run("ls")).stdout == "ok" and calls[-1][:3] == ["docker", "exec", d2.container]
     run(d2.stop())
     assert calls[-1][:3] == ["docker", "rm", "-f"]

@@ -35,25 +35,106 @@ def _settings(tmp_path, **kw):
     return Settings(workspace=tmp_path / "ws", data_dir=tmp_path / "data", **kw)
 
 
+def _pool(exec_fn, image, allow_network, **kwargs):
+    kwargs.setdefault("userns_mode", "rootful")  # tests here simulate a probed rootful daemon
+    return ac.AgentContainerPool(exec_fn, image, allow_network, **kwargs)
+
+
+def _run_argv(*args, **kwargs):
+    kwargs.setdefault("userns_mode", "rootful")
+    return ac.persistent_run_argv(*args, **kwargs)
+
+
 class FakeDocker:
-    """Records argv; answers `docker inspect` with a configurable running state."""
+    """Records argv and emits complete Docker inspect records for existing homes."""
 
     def __init__(self, running: set[str] | None = None, fail_run: bool = False):
         self.calls: list[list[str]] = []
         self.running = running or set()
+        self.mounts: dict[str, str] = {}
+        self.users: dict[str, str] = {}
+        self.images: dict[str, str] = {}
+        self.labels: dict[str, dict[str, str]] = {}
+        self.envs: dict[str, list[str]] = {}
+        self.networks: dict[str, str] = {}
         self.fail_run = fail_run
+
+    def inspect_record(self, name):
+        return {
+            "State": {"Running": True},
+            "Config": {
+                "Image": self.images.get(name, "img"),
+                "User": self.users.get(name, ""),
+                "WorkingDir": "/agent",
+                "Entrypoint": ["sleep"],
+                "Cmd": ["infinity"],
+                "Labels": self.labels.get(name, {
+                    "avrone.agent-home": "1",
+                    "avrone.agent": name.rsplit("-", 1)[-1],
+                }),
+                "Env": self.envs.get(name, ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"]),
+            },
+            "HostConfig": {
+                "Memory": ac.mem_mb() * 1024 * 1024,
+                "NanoCpus": int(ac.cpus() * 1_000_000_000),
+                "PidsLimit": ac.PIDS_LIMIT,
+                "SecurityOpt": ["no-new-privileges"],
+                "CapDrop": ["ALL"],
+                "CapAdd": [],
+                "Privileged": False,
+                "NetworkMode": self.networks.get(name, "none"),
+                "PidMode": "",
+                "IpcMode": "private",
+                "UTSMode": "",
+                "CgroupnsMode": "private",
+                "Devices": [],
+                "DeviceRequests": [],
+                "PortBindings": {},
+                "RestartPolicy": {"Name": "no"},
+            },
+            "Mounts": (
+                [{"Type": "bind", "Source": self.mounts[name], "Destination": "/agent", "RW": True, "Propagation": "rprivate"}]
+                if self.mounts.get(name) else []
+            ),
+        }
 
     async def __call__(self, argv, timeout):
         self.calls.append(argv)
         if argv[1] == "inspect":
-            ok = argv[-1] in self.running
-            return CommandResult(" ".join(argv), 0 if ok else 1, "true\n" if ok else "", "" if ok else "no such")
+            name = argv[-1]
+            if name not in self.running:
+                return CommandResult(" ".join(argv), 1, "", "Error: No such object")
+            return CommandResult(" ".join(argv), 0, json.dumps(self.inspect_record(name)), "")
         if argv[1] == "run":
             if self.fail_run:
                 return CommandResult("", 125, "", "image missing")
-            self.running.add(argv[argv.index("--name") + 1])
+            name = argv[argv.index("--name") + 1]
+            self.running.add(name)
+            self.users[name] = argv[argv.index("--user") + 1] if "--user" in argv else ""
+            mount = argv[argv.index("-v") + 1] if "-v" in argv else ""
+            self.mounts[name] = mount.rsplit(":/agent", 1)[0] if mount.endswith(":/agent") else ""
+            self.images[name] = argv[-2]
+            self.labels[name] = {
+                item.split("=", 1)[0]: item.split("=", 1)[1]
+                for idx, item in enumerate(argv)
+                if idx > 0 and argv[idx - 1] == "--label"
+            }
+            self.envs[name] = [
+                argv[idx + 1] for idx, item in enumerate(argv[:-1]) if item == "-e"
+            ]
+            self.networks[name] = (
+                "none" if "--network" in argv and argv[argv.index("--network") + 1] == "none"
+                else "bridge"
+            )
         if argv[1] == "rm":
-            self.running.discard(argv[-1])
+            name = argv[-1]
+            self.running.discard(name)
+            self.mounts.pop(name, None)
+            self.users.pop(name, None)
+            self.images.pop(name, None)
+            self.labels.pop(name, None)
+            self.envs.pop(name, None)
+            self.networks.pop(name, None)
         return CommandResult(" ".join(argv), 0, "", "")
 
     def verbs(self):
@@ -88,7 +169,7 @@ def test_container_name_is_docker_safe():
 
 def test_persistent_run_argv_hardening(tmp_path):
     d = agentfs.agent_dir(tmp_path / "ws", "Coder")
-    argv = ac.persistent_run_argv("avrone-agent-n-coder", d, "img:1", allow_network=False, mem=256, cpu=0.5,
+    argv = _run_argv("avrone-agent-n-coder", d, "img:1", allow_network=False, mem=256, cpu=0.5,
                                   agent_id="coder")
     assert argv[:4] == ["docker", "run", "-d", "--name"] and argv[4] == "avrone-agent-n-coder"
     assert "--rm" not in argv                                     # long-lived, reused
@@ -98,9 +179,11 @@ def test_persistent_run_argv_hardening(tmp_path):
     assert argv[argv.index("--network") + 1] == "none"
     assert argv.count("-v") == 1 and argv[argv.index("-v") + 1] == f"{d}:/agent"   # ONLY the agent dir
     assert argv[argv.index("-w") + 1] == "/agent" and "AVRONE_AGENT_DIR=/agent" in argv
-    assert argv[-3:] == ["img:1", "sleep", "infinity"]
-    net = ac.persistent_run_argv("n", d, "img", allow_network=True)
+    assert argv[argv.index("--entrypoint") + 1] == "sleep"
+    assert argv[-2:] == ["img:1", "infinity"]
+    net = _run_argv("n", d, "img", allow_network=True)
     assert "--network" not in net and net[net.index("--memory") + 1] == "512m"
+    assert net[net.index("--entrypoint") + 1] == "sleep" and net[-2:] == ["img", "infinity"]
 
 
 def test_exec_inspect_rm_argv():
@@ -113,6 +196,7 @@ def test_isolate_path_shares_hardening(tmp_path, monkeypatch):
     monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", "1")
     s = _settings(tmp_path, allow_network=False)
     r = DockerRunner(s)
+    r.userns_mode = "rootful"
     argv = r.exec_argv("make", r._agent_cwd(agentfs.agent_dir(s.workspace, "Coder")))
     assert argv[argv.index("--cap-drop") + 1] == "ALL" and "no-new-privileges" in argv
     assert argv[argv.index("--network") + 1] == "none" and argv.count("-v") == 1
@@ -121,7 +205,7 @@ def test_isolate_path_shares_hardening(tmp_path, monkeypatch):
 # ------------------------------------------------------------------ pool: lazy, reused, reaped
 def test_pool_lazy_create_and_reuse(tmp_path):
     fake, now = FakeDocker(), [100.0]
-    pool = ac.AgentContainerPool(fake, "img", False, node="edge", clock=lambda: now[0], idle=60)
+    pool = _pool(fake, "img", False, node="edge", clock=lambda: now[0], idle=60)
     d = agentfs.agent_dir(tmp_path / "ws", "builder")
     assert fake.calls == []                                       # nothing until first use
     name = run(pool.ensure(d))
@@ -134,15 +218,24 @@ def test_pool_lazy_create_and_reuse(tmp_path):
 
 
 def test_pool_adopts_running_leftover(tmp_path):
-    fake = FakeDocker(running={"avrone-agent-edge-builder"})
-    pool = ac.AgentContainerPool(fake, "img", False, node="edge", clock=lambda: 0.0)
-    run(pool.ensure(agentfs.agent_dir(tmp_path / "ws", "builder")))
+    directory = agentfs.agent_dir(tmp_path / "ws", "builder")
+    name = "avrone-agent-edge-builder"
+    fake = FakeDocker(running={name})
+    owner = directory.stat()
+    fake.mounts[name] = str(directory.resolve())
+    fake.users[name] = f"{owner.st_uid}:{owner.st_gid}"
+    fake.images[name] = "img"
+    fake.labels[name] = {"avrone.agent-home": "1", "avrone.agent": "builder"}
+    fake.envs[name] = ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"]
+    fake.networks[name] = "none"
+    pool = _pool(fake, "img", False, node="edge", clock=lambda: 0.0)
+    run(pool.ensure(directory))
     assert fake.verbs() == ["inspect"] and pool.created == 0
 
 
 def test_pool_idle_reap(tmp_path):
     fake, now = FakeDocker(), [0.0]
-    pool = ac.AgentContainerPool(fake, "img", False, node="edge", clock=lambda: now[0], idle=60)
+    pool = _pool(fake, "img", False, node="edge", clock=lambda: now[0], idle=60)
     a = run(pool.ensure(agentfs.agent_dir(tmp_path / "ws", "alpha")))
     now[0] = 50.0
     b = run(pool.ensure(agentfs.agent_dir(tmp_path / "ws", "beta")))
@@ -158,11 +251,11 @@ def test_pool_idle_reap(tmp_path):
 
 def test_pool_idle_env(monkeypatch):
     monkeypatch.setenv("AVRONE_AGENT_IDLE_SECS", "120")
-    assert ac.AgentContainerPool(FakeDocker(), "i", False, node="n").idle_after == 120.0
+    assert _pool(FakeDocker(), "i", False, node="n").idle_after == 120.0
 
 
 def test_pool_start_failure_raises(tmp_path):
-    pool = ac.AgentContainerPool(FakeDocker(fail_run=True), "img", False, node="n", clock=lambda: 0.0)
+    pool = _pool(FakeDocker(fail_run=True), "img", False, node="n", clock=lambda: 0.0)
     with pytest.raises(RuntimeError, match="could not start agent container"):
         run(pool.ensure(agentfs.agent_dir(tmp_path / "ws", "x")))
     assert pool.homes == {}
@@ -177,6 +270,8 @@ def test_docker_runner_persistent_mode(tmp_path, monkeypatch):
 
     async def fake_exec(argv, cmd, timeout, cwd=None, env=None):
         seen.append(argv)
+        if argv[1] == "info":
+            return CommandResult(cmd, 0, '["name=seccomp,profile=builtin"]', "")
         return CommandResult(cmd, 0 if argv[1] != "inspect" else 1, "", "")
     monkeypatch.setattr(r, "_exec", fake_exec)
     d = agentfs.agent_dir(s.workspace, "Researcher")

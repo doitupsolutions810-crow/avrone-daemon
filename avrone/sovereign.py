@@ -343,6 +343,7 @@ class DockerRunner(Runner):
         super().__init__(settings)
         self.container = f"avrone-env-{uuid.uuid4().hex[:8]}"
         self.agent_pool: agentcontainer.AgentContainerPool | None = None  # AVRONE_AGENT_CONTAINER=persistent
+        self.userns_mode = "unknown"  # set only by the daemon SecurityOptions probe in start()
         self.restarts = 0
         # Restart fence (round 66): N commands that hit the dead shared container at once each ran
         # `docker rm -f` + `docker run --name <same>`; later removers deleted the container an
@@ -355,10 +356,63 @@ class DockerRunner(Runner):
         if self.agent_pool is None:
             async def _run(argv: list[str], timeout: int) -> CommandResult:
                 return await self._exec(argv, " ".join(argv), timeout)
-            self.agent_pool = agentcontainer.AgentContainerPool(_run, self.s.docker_image, self.s.allow_network)
+            self.agent_pool = agentcontainer.AgentContainerPool(
+                _run, self.s.docker_image, getattr(self.s, "agent_allow_network", False),
+                userns_mode=self.userns_mode,
+            )
         return self.agent_pool
 
     async def start(self) -> None:
+        # Private bind mounts are meaningful only when the daemon runs on this host. A remote
+        # Docker context would interpret workspace paths and numeric UIDs on another machine.
+        try:
+            context_argv = agentcontainer.docker_context_probe_argv()
+        except (TypeError, ValueError):
+            context_argv = []
+        if not context_argv:
+            endpoint = ""
+        elif context_argv is None:
+            endpoint = os.environ.get("DOCKER_HOST", "").strip()
+        else:
+            context = await self._exec(context_argv, "docker context selection", 30)
+            if getattr(context, "exit_code", 1) != 0:
+                endpoint = ""
+            elif os.environ.get("DOCKER_CONTEXT", "").strip():
+                endpoint = agentcontainer.parse_docker_context_endpoint(context.stdout)
+            else:
+                context_name = agentcontainer.parse_docker_context_name(context.stdout)
+                if context_name:
+                    inspected = await self._exec(
+                        agentcontainer.docker_context_inspect_argv(context_name),
+                        "docker context endpoint", 30,
+                    )
+                    endpoint = (
+                        agentcontainer.parse_docker_context_endpoint(inspected.stdout)
+                        if getattr(inspected, "exit_code", 1) == 0 else ""
+                    )
+                else:
+                    endpoint = ""
+        if not agentcontainer.docker_endpoint_is_local(endpoint):
+            self.userns_mode = "unknown"
+            raise RuntimeError(
+                "Could not start Docker sandbox: a verified local Docker endpoint is required "
+                "for private host bind mounts; remote or unknown Docker endpoints are refused"
+            )
+        # Bind-mount permissions depend on Docker's UID map. Probe before creating any agent
+        # containers; unknown/remapped modes are denied by mount_user_args instead of widening
+        # host directory permissions or restoring DAC-bypass capabilities.
+        probe = await self._exec(
+            ["docker", "info", "--format", "{{json .SecurityOptions}}"],
+            "docker info security options", 30,
+        )
+        self.userns_mode = (
+            agentcontainer.docker_userns_mode(probe.stdout)
+            if getattr(probe, "exit_code", 1) == 0 else "unknown"
+        )
+        if self.agent_pool is not None:
+            # A test/adapter may have materialized the pool before start(); never leave it
+            # using the constructor's unprobed mode after the daemon's authoritative probe.
+            self.agent_pool.userns_mode = self.userns_mode
         self.workspace.mkdir(parents=True, exist_ok=True)
         try:
             mount = agentfs.bind_args(self.workspace, "/workspace")
@@ -395,10 +449,14 @@ class DockerRunner(Runner):
             argv = ["docker", "run", "--rm"]
             if run_name:
                 argv += ["--name", run_name]
-            argv += [*agentfs.agent_volume_args(agent_cwd), "-w", mnt, "-e", f"AVRONE_AGENT_DIR={mnt}"]
+            argv += [
+                *agentcontainer.mount_user_args(agent_cwd, self.userns_mode),
+                *agentfs.agent_volume_args(agent_cwd), "-w", mnt,
+                "-e", f"AVRONE_AGENT_DIR={mnt}", "-e", f"HOME={mnt}",
+            ]
             # same hardening as the persistent agent home (cap_drop ALL, no-new-privileges,
             # mem/cpu/pids limits, --network none unless AVRONE_ALLOW_NETWORK)
-            argv += agentcontainer.hardening_args(self.s.allow_network)
+            argv += agentcontainer.hardening_args(getattr(self.s, "agent_allow_network", False))
             return argv + [agentcontainer.check_image(self.s.docker_image), *tail]
         inner = agentfs.container_agent_path(self.workspace, agent_cwd)
         argv = ["docker", "exec", "-w", inner]
@@ -411,6 +469,41 @@ class DockerRunner(Runner):
             await self._exec(["docker", "rm", "-f", name], "docker rm", 30)
         except Exception:  # noqa: BLE001 - cleanup is best effort
             pass
+
+    async def run_build(self, cmd: str, cwd: Path, timeout: int | None = None) -> CommandResult:
+        """Run evolve/build code in a disposable container with only its worktree mounted."""
+        requested = Path(cwd).absolute()
+        try:
+            data_evolve = (Path(self.s.data_dir) / "evolve").resolve(strict=True)
+            real = requested.resolve(strict=True)
+            valid_name = real.name.startswith("wt-") or real.name.startswith(".tmp-wt-")
+            if (requested != real or real.parent != data_evolve or not valid_name
+                    or not real.is_dir() or real.is_symlink() or data_evolve.is_symlink()):
+                return CommandResult(cmd, -1, "", "refused: build path is not a confined evolve worktree")
+            mount = agentfs.bind_args(real, str(real))
+            image = agentcontainer.check_image(self.s.docker_image)
+            user_args = agentcontainer.mount_user_args(real, self.userns_mode)
+        except (OSError, RuntimeError, ValueError, agentfs.AgentFSError) as exc:
+            return CommandResult(cmd, -1, "", f"refused: invalid build worktree ({type(exc).__name__})")
+        t = _norm_timeout(timeout, self.s.command_timeout)
+        name = f"avrone-build-{uuid.uuid4().hex[:12]}"
+        argv = [
+            "docker", "run", "--rm", "--name", name,
+            *agentcontainer.hardening_args(getattr(self.s, "agent_allow_network", False)),
+            *user_args,
+            "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m",
+            *mount, "-w", str(real), "-e", "HOME=/tmp",
+            "-e", f"AVRONE_AGENT_DIR={real}", image,
+            *agentcontainer.launcher(cmd, t),
+        ]
+        try:
+            res = await self._exec(argv, f"isolated build: {cmd[:300]}", t)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._remove(name))
+            raise
+        if getattr(res, "timed_out", False):
+            await self._remove(name)
+        return res
 
     async def run(self, cmd: str, timeout: int | None = None, cwd: Path | None = None) -> CommandResult:
         agent_cwd = self._agent_cwd(cwd)

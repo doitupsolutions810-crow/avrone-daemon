@@ -233,3 +233,25 @@ def test_shell_tool_rejects_empty_cmd(tmp_path):
     ctx = SimpleNamespace(core=SimpleNamespace(settings=SimpleNamespace(agents_can_shell=True)))
     for v in ("", "   ", None):
         assert run(t_shell(ctx, {"cmd": v})) == "ERROR: shell needs a non-empty 'cmd'"
+
+
+def test_shell_tool_refuses_host_runner_without_explicit_opt_in(runner, tmp_path, monkeypatch):
+    from avrone.tools import t_shell
+    from types import SimpleNamespace
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", "deny")
+    agent_dir = tmp_path / "ws" / "agents" / "alpha"
+    agent_dir.mkdir(parents=True)
+    ctx = SimpleNamespace(
+        core=SimpleNamespace(
+            runner=runner,
+            settings=SimpleNamespace(agents_can_shell=True, workspace=runner.workspace),
+        ),
+        agent_dir=agent_dir,
+        agent_id="alpha",
+        run_id="r1",
+        name="Alpha",
+        depth=0,
+    )
+    result = run(t_shell(ctx, {"cmd": "touch should-not-exist"}))
+    assert result.startswith("ERROR: agent execution is blocked")
+    assert not (agent_dir / "should-not-exist").exists()

@@ -235,7 +235,10 @@ def test_placeholder_admin_token_fails_and_weak_warns(tmp_path):
 
 
 def test_privileged_fleet_with_open_allowlist(tmp_path):
-    env = _safe_env(AVRONE_FLEET_TOKEN="f" * 32)
+    env = _safe_env(
+        AVRONE_FLEET_TOKEN="f" * 32,
+        AVRONE_AGENT_HOST_EXECUTION="allow",  # explicitly exercise the unsafe host-shell warning
+    )
     rep = d.run_doctor(_settings(tmp_path, runner="local"), env=env, which=_nodocker, sockets=())
     names = _by_name(rep)
     assert names["security.fleet"][0]["status"] == "warn"
@@ -323,9 +326,17 @@ def test_llm_key_and_cleartext(tmp_path):
 
 
 def test_strict_turns_warnings_into_not_ok(tmp_path):
-    s = _settings(tmp_path, runner="local")
-    assert d.run_doctor(s, env=_safe_env(), which=_nodocker, sockets=())["ok"]
-    rep = d.run_doctor(s, env=_safe_env(), which=_nodocker, sockets=(), strict=True)
+    # Fail-closed host execution removed the old incidental sandbox warning.
+    # Introduce a deterministic non-blocking transport warning instead.
+    s = _settings(
+        tmp_path, runner="local", llm_mode="live", llm_api_key="k" * 20,
+        llm_base_url="http://remote.example/v1",
+    )
+    env = _safe_env()
+    normal = d.run_doctor(s, env=env, which=_nodocker, sockets=())
+    assert normal["ok"] and normal["status"] == "warn"
+    assert "llm.transport" in _by_name(normal)
+    rep = d.run_doctor(s, env=env, which=_nodocker, sockets=(), strict=True)
     assert rep["status"] == "warn" and not rep["ok"]
     assert "[strict]" in d.format_report(rep)
 
@@ -386,3 +397,35 @@ def test_fleet_privileged_tier_reporting(tmp_path):
     env["AVRONE_FLEET_ALLOW"] = "router1"
     rep = d.run_doctor(_settings(tmp_path), env=env, which=_docker, sockets=_sock(tmp_path))
     assert _by_name(rep)["security.fleet_privileged"][0]["status"] == "info"
+
+
+def test_doctor_blocks_host_shell_without_explicit_override(tmp_path):
+    rep = d.run_doctor(_settings(tmp_path, runner="local"), env=_safe_env(), which=_nodocker, sockets=())
+    assert rep["toggles"]["host_shell"] == "off"
+    assert rep["toggles"]["agent_host_execution"] == "deny"
+
+
+def test_doctor_reports_host_shell_only_after_explicit_override(tmp_path):
+    rep = d.run_doctor(
+        _settings(tmp_path, runner="local"),
+        env=_safe_env(AVRONE_AGENT_HOST_EXECUTION="allow"),
+        which=_nodocker,
+        sockets=(),
+    )
+    assert rep["toggles"]["host_shell"] == "on"
+    assert rep["toggles"]["agent_host_execution"] == "allow"
+
+
+def test_doctor_separates_research_network_from_agent_container_egress(tmp_path):
+    s = _settings(tmp_path, allow_network=True, agent_allow_network=False)
+    rep = d.run_doctor(s, env=_safe_env(), which=_docker, sockets=_sock(tmp_path))
+    toggles = rep["toggles"]
+    assert toggles["network"] == "on"
+    assert toggles["agent_network"] == "off"
+    assert "security.agent_network" not in _by_name(rep)
+
+    s.agent_allow_network = True
+    rep = d.run_doctor(s, env=_safe_env(), which=_docker, sockets=_sock(tmp_path))
+    assert rep["toggles"]["network"] == "on"
+    assert rep["toggles"]["agent_network"] == "on"
+    assert _by_name(rep)["security.agent_network"][0]["status"] == "warn"

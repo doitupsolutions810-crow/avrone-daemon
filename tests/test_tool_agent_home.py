@@ -161,11 +161,15 @@ def test_container_hosted_live_record_own_only(env, monkeypatch):
     monkeypatch.setattr(ah.shutil, "which", lambda name: "/usr/bin/docker")
 
     async def fake_exec(argv, timeout):
-        return SimpleNamespace(exit_code=0, stdout="true", stderr="")
+        if argv[1] == "inspect":
+            return SimpleNamespace(exit_code=1, stdout="", stderr="Error: No such object")
+        return SimpleNamespace(exit_code=0, stdout="", stderr="")
     t = [100.0]
-    pool = agentcontainer.AgentContainerPool(fake_exec, "img", False, node="node-a", clock=lambda: t[0])
+    pool = agentcontainer.AgentContainerPool(fake_exec, "img", False, node="node-a", clock=lambda: t[0], userns_mode="rootful")
     run(pool.ensure(env.home))
-    run(pool.ensure(env.ws / "agents" / "scout"))
+    scout = env.ws / "agents" / "scout"
+    scout.mkdir(parents=True, exist_ok=True)
+    run(pool.ensure(scout))
     t[0] = 112.5
     env.ctx.core.runner = SimpleNamespace(kind="docker", agent_pool=pool)
     c = js(env)["container"]

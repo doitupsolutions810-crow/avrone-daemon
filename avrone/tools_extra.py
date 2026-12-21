@@ -208,6 +208,10 @@ async def t_python(ctx: "AgentContext", args: dict[str, Any]) -> str:
     code = write_content(args.get("code", "")) if isinstance(args.get("code"), str) else str(args.get("code", ""))
     if not code.strip():
         return "ERROR: code is required"
+    from .agentexec import agent_execution_block_reason
+    blocked = agent_execution_block_reason(ctx)
+    if blocked:
+        return blocked
     runner = ctx.core.runner
     root = fsunify.agent_root(ctx)
     if root is not None and runner_accepts_cwd(runner):
@@ -776,7 +780,12 @@ async def t_git(ctx: "AgentContext", args: dict[str, Any]) -> str:
         return "ERROR: args is required, e.g. \"status\""
     if _is_force_push(argv):
         return "ERROR: force push is not allowed."
-    return (await ctx.core.runner.run("git " + shlex.join(argv))).text()
+    from .agentexec import agent_execution_block_reason
+    blocked = agent_execution_block_reason(ctx)
+    if blocked:
+        return blocked
+    kwargs = {"cwd": Path(ctx.agent_dir)} if getattr(ctx, "agent_dir", None) is not None else {}
+    return (await ctx.core.runner.run("git " + shlex.join(argv), **kwargs)).text()
 
 
 # --------------------------------------------------------------------------- memory (Eternal CodeX)
@@ -966,17 +975,31 @@ async def t_docker_run(ctx: "AgentContext", args: dict[str, Any]) -> str:
         return "ERROR: invalid image name"
     if not cmd.strip():
         return "ERROR: cmd is required"
-    ws = _ws(ctx)
+    from .agentexec import agent_execution_block_reason
+    blocked = agent_execution_block_reason(ctx)
+    if blocked:
+        return blocked
+    agent_dir = getattr(ctx, "agent_dir", None)
+    if agent_dir is None:
+        return "ERROR: docker_run requires a provisioned private agent directory."
     run_name = f"avrone-dr-{uuid.uuid4().hex[:12]}"
     try:
-        from .agentfs import AgentFSError, bind_args
-        mount = bind_args(ws, "/workspace")
-    except AgentFSError as e:
-        return f"ERROR: {e}"
-    argv = ["docker", "run", "--rm", "--name", run_name, *mount, "-w", "/workspace"]
-    if not _setting(ctx, "allow_network", True):
-        argv += ["--network", "none"]
-    argv += [image, "sh", "-c", cmd]
+        from . import agentcontainer, agentfs
+        image = agentcontainer.check_image(image)
+        runner = getattr(getattr(ctx, "core", None), "runner", None)
+        userns_mode = getattr(runner, "userns_mode", "unknown")
+        mount = [
+            *agentcontainer.mount_user_args(Path(agent_dir), userns_mode),
+            *agentfs.agent_volume_args(Path(agent_dir)),
+        ]
+        argv = ["docker", "run", "--rm", "--name", run_name,
+                *agentcontainer.hardening_args(bool(_setting(ctx, "allow_network", False))),
+                *mount, "-w", agentfs.CONTAINER_AGENT_MOUNT,
+                "-e", f"AVRONE_AGENT_DIR={agentfs.CONTAINER_AGENT_MOUNT}",
+                "-e", f"HOME={agentfs.CONTAINER_AGENT_MOUNT}",
+                image, "sh", "-c", cmd]
+    except (ValueError, OSError) as e:
+        return f"ERROR: invalid isolated docker_run configuration: {e}"
     timeout = int(_setting(ctx, "command_timeout", 120)) + 180  # allow for image pull
     try:
         res = await ctx.core.runner._exec(argv, f"docker run --rm {image} {cmd}", timeout)

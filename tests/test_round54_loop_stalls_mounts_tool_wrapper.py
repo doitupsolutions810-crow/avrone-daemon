@@ -161,13 +161,20 @@ def test_bind_args_relative_path_becomes_absolute(tmp_path, monkeypatch):
     assert spec.startswith(str(tmp_path.resolve()) + "/ws:")
 
 
-def test_docker_runner_start_mounts_a_colon_workspace(tmp_path):
+def test_docker_runner_start_mounts_a_colon_workspace(tmp_path, monkeypatch):
     from avrone.sovereign import DockerRunner, CommandResult
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
     s = Settings(); s.workspace = tmp_path / "data:v2"; s.data_dir = tmp_path / "d"
     r = DockerRunner(s)
     got = {}
 
     async def fake_exec(argv, cmd, timeout, cwd=None, **kw):
+        if argv[1] == "context":
+            out = "default\n" if argv[2] == "show" else '"unix:///var/run/docker.sock"'
+            return CommandResult(cmd=cmd, exit_code=0, stdout=out, stderr="")
+        if argv[1] == "info":
+            return CommandResult(cmd=cmd, exit_code=0, stdout='["name=seccomp,profile=builtin"]', stderr="")
         got["argv"] = argv
         return CommandResult(cmd=cmd, exit_code=0, stdout="cid", stderr="")
     r._exec = fake_exec

@@ -6,7 +6,7 @@ from avrone import evolve
 
 
 class Runner:
-    def __init__(self, ws): self.workspace = ws
+    def __init__(self, ws): self.workspace, self.kind = ws, "local"
     async def run(self, cmd, timeout=None):
         import subprocess
         p = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=timeout)
@@ -86,3 +86,11 @@ def test_parallel_ids_unique_and_install_untouched(tmp_path, monkeypatch):
     now = subprocess.run([sys.executable, "-c", "import avrone;print(avrone.__file__)"],
                          capture_output=True, text=True).stdout.strip()
     assert now == before
+
+
+def test_evolve_blocks_local_runner_without_host_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("AVRONE_AGENT_HOST_EXECUTION", "deny")
+    c = mkctx(tmp_path, tmp_path / "repo")
+    out = run(evolve.t_evolve_propose(c, {"goal": "blocked", "edits": [{"path": "x.py", "content": "x=1"}]}))
+    assert "self-evolution is blocked on LocalRunner" in out
+    assert not (tmp_path / "d" / "evolve").exists()

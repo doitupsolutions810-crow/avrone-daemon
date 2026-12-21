@@ -1091,3 +1091,25 @@ def test_begin_is_blocked_while_verified_idle_home_rm_is_in_flight(ws):
         assert name not in p.homes
     asyncio.run(go())
 
+@pytest.mark.parametrize("layout", ["outside", "nested", "noncanonical", "traversal"])
+def test_pool_refuses_non_agent_home_paths_before_docker(tmp_path, ws, layout):
+    async def go():
+        d, t = Docker(), [0.0]
+        if layout == "outside":
+            candidate = tmp_path / "private"
+            candidate.mkdir()
+        elif layout == "nested":
+            candidate = ws / "a" / "nested"
+            candidate.mkdir()
+        elif layout == "noncanonical":
+            candidate = ws / "bad agent id"
+            candidate.mkdir()
+        else:
+            outside = tmp_path / "outside"
+            outside.mkdir()
+            candidate = ws / ".." / "outside"
+        with pytest.raises(agentfs.AgentFSError, match="agent home|canonical agent ID"):
+            await pool(d, t).ensure(candidate)
+        assert d.calls == []
+    asyncio.run(go())
+

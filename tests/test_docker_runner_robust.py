@@ -35,30 +35,34 @@ case "$sub" in
     n=${@: -1}
     [ -f "$S/c-$n" ] || { echo "Error: No such object: $n" >&2; exit 1; }
     u=$(cat "$S/u-$n" 2>/dev/null); m=$(cat "$S/m-$n" 2>/dev/null)
-    src=${m%:/agent}
-    echo "true|$u|$src"; exit 0;;
+    src=${m%:/agent}; img=$(cat "$S/i-$n" 2>/dev/null)
+    network=$(cat "$S/n-$n" 2>/dev/null); agent=${n##*-}
+    printf '{"State":{"Running":true},"Config":{"Image":"%s","User":"%s","WorkingDir":"/agent","Labels":{"avrone.agent-home":"1","avrone.agent":"%s"},"Env":["AVRONE_AGENT_DIR=/agent","HOME=/agent"]},"HostConfig":{"SecurityOpt":["no-new-privileges"],"CapDrop":["ALL"],"CapAdd":[],"Privileged":false,"NetworkMode":"%s","PidMode":"","IpcMode":"private","UTSMode":"","CgroupnsMode":"private","Devices":[],"DeviceRequests":[],"PortBindings":{},"RestartPolicy":{"Name":"no"}},"Mounts":[{"Type":"bind","Source":"%s","Destination":"/agent","RW":true}]}\n' "$img" "$u" "$agent" "$network" "$src"
+    exit 0;;
   rm)
-    n=${@: -1}; rm -f "$S/c-$n" "$S/u-$n" "$S/m-$n"; echo "$n"; exit 0;;
+    n=${@: -1}; rm -f "$S/c-$n" "$S/u-$n" "$S/m-$n" "$S/i-$n" "$S/n-$n"; echo "$n"; exit 0;;
   exec)
     while [ $# -gt 0 ]; do case "$1" in -w|-e) shift 2;; -*) shift;; *) break;; esac; done
     n=$1; shift
     if [ ! -f "$S/c-$n" ]; then echo "Error response from daemon: No such container: $n" >&2; exit 1; fi
     exec "$@";;
   run)
-    detach=0; name=""; user=""; mount=""
+    detach=0; name=""; user=""; mount=""; network="bridge"
     while [ $# -gt 0 ]; do case "$1" in
       -d) detach=1; shift;; --rm) shift;;
       --name) name=$2; shift 2;;
       --user) user=$2; shift 2;;
       -v) mount=$2; shift 2;;
       --mount) mount=$2; shift 2;;
-      -w|-e|--cap-drop|--security-opt|--pids-limit|--memory|--cpus|--network|--label) shift 2;;
+      --network) network=$2; shift 2;;
+      -w|-e|--cap-drop|--security-opt|--pids-limit|--memory|--cpus|--label) shift 2;;
       --read-only) shift;;
       -*) shift;; *) break;; esac; done
     img=$1; shift
     if [ "$detach" = 1 ]; then
       [ -f "$S/fail-run" ] && { echo "docker: Error response from daemon: boom." >&2; exit 125; }
       touch "$S/c-$name"; printf '%s' "$user" > "$S/u-$name"; printf '%s' "$mount" > "$S/m-$name"
+      printf '%s' "$img" > "$S/i-$name"; printf '%s' "$network" > "$S/n-$name"
       echo "id-$name"; exit 0
     fi
     [ -n "$name" ] && touch "$S/c-$name"

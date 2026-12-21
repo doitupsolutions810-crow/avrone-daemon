@@ -926,21 +926,25 @@ def test_cached_missing_container_is_recreated_only_after_explicit_not_found(ws)
 
 
 def test_uninspectable_cached_home_fails_closed_without_rm_or_recreate(ws):
+    class FlakyDocker(Docker):
+        def __init__(self):
+            super().__init__()
+            self.fail_inspect = False
+
+        async def __call__(self, argv, timeout):
+            if self.fail_inspect and argv[1] == "inspect":
+                self.calls.append(list(argv))
+                return R(1, "", "permission denied")
+            return await super().__call__(argv, timeout)
+
     async def go():
-        d, t = Docker(), [0.0]
+        d, t = FlakyDocker(), [0.0]
         p = pool(d, t)
         name = await p.ensure(ws / "a")
-        original = d.__call__
-
-        async def fail_inspect(argv, timeout):
-            if argv[1] == "inspect":
-                d.calls.append(list(argv))
-                return R(1, "", "permission denied")
-            return await original(argv, timeout)
-
-        d.__call__ = fail_inspect
+        d.fail_inspect = True
         with pytest.raises(RuntimeError, match="refusing to recreate an uninspectable home"):
             await p.ensure(ws / "a")
         assert d.runs() == 1 and d.rms(name) == 0
+        assert [call[1] for call in d.calls].count("inspect") == 2
     asyncio.run(go())
 

@@ -62,6 +62,7 @@ def _inspect_record(path: Path, user: str, agent_id: str, *, running: bool = Tru
             "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
         },
         "HostConfig": {
+            "Memory": 536870912, "NanoCpus": 1000000000, "PidsLimit": 512,
             "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
             "Privileged": False, "NetworkMode": "none", "PidMode": "",
             "IpcMode": "private", "UTSMode": "", "CgroupnsMode": "private",

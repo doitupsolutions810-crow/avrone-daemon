@@ -443,6 +443,8 @@ def parse_inspect_contract(
     restart = host.get("RestartPolicy")
     restart_name = restart.get("Name", "") if isinstance(restart, dict) else None
     network_mode = str(host.get("NetworkMode", "") or "").lower()
+    publish_all_ports = host.get("PublishAllPorts")
+    no_publish_all_ports = publish_all_ports is False or publish_all_ports is None
     isolated_namespaces = all(
         str(host.get(key, "") or "").lower() in ("", "private")
         for key in ("PidMode", "IpcMode", "UTSMode", "CgroupnsMode")
@@ -459,7 +461,7 @@ def parse_inspect_contract(
         and empty_mapping(ports)
         and empty_list(device_rules)
         and empty_list(volumes_from)
-        and host.get("PublishAllPorts") in (False, None)
+        and no_publish_all_ports
         and host.get("UsernsMode") in ("", None)
     )
     no_privilege_escalation = (

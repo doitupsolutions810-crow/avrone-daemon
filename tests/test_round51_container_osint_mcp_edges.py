@@ -21,6 +21,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
+import json
 import pytest
 
 from avrone import agentcontainer as ac
@@ -51,6 +52,29 @@ class Docker:
         return [a[1] for a in self.calls]
 
 
+def _inspect_record(path: Path, user: str, agent_id: str, *, running: bool = True):
+    return json.dumps({
+        "State": {"Running": running},
+        "Config": {
+            "Image": "img",
+            "User": user,
+            "WorkingDir": "/agent",
+            "Labels": {"avrone.agent-home": "1", "avrone.agent": agent_id},
+            "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
+        },
+        "HostConfig": {
+            "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
+            "Privileged": False, "NetworkMode": "none", "PidMode": "",
+            "IpcMode": "private", "UTSMode": "", "CgroupnsMode": "private",
+            "Devices": [], "DeviceRequests": [], "PortBindings": {},
+            "RestartPolicy": {"Name": "no"},
+        },
+        "Mounts": [{
+            "Type": "bind", "Source": str(path), "Destination": "/agent", "RW": True,
+        }],
+    })
+
+
 def _pool(fake, tmp_path):
     return ac.AgentContainerPool(
         fake, "img", False, node="n1", clock=lambda: 100.0, idle=600, userns_mode="rootful"
@@ -63,7 +87,8 @@ def test_foreign_container_is_neither_adopted_nor_removed(tmp_path, state):
     other = tmp_path / "ws2" / "agents" / "coder"
     mine.mkdir(parents=True)
     other.mkdir(parents=True)
-    fake = Docker(f"{state}|{other.resolve()}")
+    owner = mine.stat()
+    fake = Docker(_inspect_record(other.resolve(), f"{owner.st_uid}:{owner.st_gid}", "coder", running=state == "true"))
     pool = _pool(fake, tmp_path)
     with pytest.raises(ac.ForeignContainer):
         run(pool.ensure(mine))
@@ -74,7 +99,7 @@ def test_owned_container_requires_modern_mount_and_user_provenance(tmp_path):
     mine = tmp_path / "agents" / "coder"
     mine.mkdir(parents=True)
     owner = mine.stat()
-    fake = Docker(f"true|{owner.st_uid}:{owner.st_gid}|{mine.resolve()}")
+    fake = Docker(_inspect_record(mine.resolve(), f"{owner.st_uid}:{owner.st_gid}", "coder"))
     assert run(_pool(fake, tmp_path).ensure(mine)).endswith("coder") and fake.verbs() == ["inspect"]
 
     # Legacy output without both mount and configured user is not safe to adopt or remove.
@@ -84,7 +109,7 @@ def test_owned_container_requires_modern_mount_and_user_provenance(tmp_path):
     assert fake2.verbs() == ["inspect"]
 
     # A stopped but fully identified container owned by this exact home can be replaced.
-    fake3 = Docker(f"false|{owner.st_uid}:{owner.st_gid}|{mine.resolve()}")
+    fake3 = Docker(_inspect_record(mine.resolve(), f"{owner.st_uid}:{owner.st_gid}", "coder", running=False))
     run(_pool(fake3, tmp_path).ensure(mine))
     assert fake3.verbs() == ["inspect", "rm", "run"]
 
@@ -94,7 +119,7 @@ def test_parse_inspect():
     assert ac.parse_inspect("TRUE") == (True, "")
     assert ac.parse_inspect(None) == (False, "")
     assert ac.parse_inspect("false|") == (False, "")
-    assert "/agent" in ac.inspect_argv("c")[3]
+    assert ac.inspect_argv("c") == ["docker", "inspect", "--format", "{{json .}}", "c"]
 
 
 @pytest.mark.parametrize("t", [float("inf"), 10**400, float("-inf"), float("nan"), "x", None, -3])

@@ -680,36 +680,68 @@ class AgentContainerPool:
         async with self._lock:
             self.homes.pop(name, None)
 
+    async def _home_cleanup_status(self, home: _Home) -> str:
+        """Freshly classify a cached name before cleanup: verified, missing, or unsafe."""
+        try:
+            inspected = await self._exec(inspect_argv(home.name), 30)
+        except Exception:  # noqa: BLE001 - unknown state is never permission to rm
+            return "uninspectable"
+        if getattr(inspected, "exit_code", 1) != 0:
+            return "missing" if inspect_container_missing(inspected) else "uninspectable"
+        running, source, _user, safe = parse_inspect_contract(
+            getattr(inspected, "stdout", ""),
+            image=self.image,
+            agent_id=home.agent_dir.name,
+            allow_network=self.allow_network,
+        )
+        if not source or not _same_dir(source, home.agent_dir) or not safe:
+            return "unsafe"
+        return "verified"
+
     async def reap_idle(self, now: float | None = None, skip: str = "") -> list[str]:
-        """Remove every home container idle for longer than AVRONE_AGENT_IDLE_SECS."""
+        """Remove idle home containers only after fresh mount/profile verification."""
         now = self.clock() if now is None else now
         limit = self.idle_after
-        # The stale decision and the `docker rm` are one critical section. The rm used to run after
-        # the lock was released: a concurrent ensure() for that same agent then found no home
-        # record, inspected the still-running container, re-registered and handed it out, and the
-        # reaper's rm -f killed it under the agent (its next exec failed / its state was lost).
+        removed: list[str] = []
+        # The stale decision, verification and rm are one critical section: ensure() cannot
+        # hand out a home between the inspect and the removal.
         async with self._lock:
-            stale = [h for n, h in self.homes.items()
-                     if n != skip and h.active <= 0 and now - h.last_used >= limit]
-            for h in stale:
-                del self.homes[h.name]
-            for h in stale:
-                try:
-                    await self._exec(rm_argv(h.name), 30)
-                    self.reaped += 1
-                except Exception:  # noqa: BLE001 - a failed rm never breaks a command
-                    pass
-        return [h.name for h in stale]
+            stale = [
+                h for name, h in self.homes.items()
+                if name != skip and h.active <= 0 and now - h.last_used >= limit
+            ]
+            for home in stale:
+                status = await self._home_cleanup_status(home)
+                if status == "verified":
+                    try:
+                        result = await self._exec(rm_argv(home.name), 30)
+                    except Exception:  # noqa: BLE001
+                        continue
+                    if getattr(result, "exit_code", 1) == 0:
+                        self.reaped += 1
+                        removed.append(home.name)
+                    elif not inspect_container_missing(result):
+                        continue
+                elif status == "uninspectable":
+                    # Keep the cache entry so a transient daemon/permission failure can retry.
+                    continue
+                # Missing or unsafe/foreign: forget only the cache record, never rm the name.
+                self.homes.pop(home.name, None)
+        return removed
 
     async def close(self) -> None:
-        async with self._lock:  # same as reap_idle: no ensure() can re-adopt a home mid-removal
-            names = list(self.homes)
+        """Remove only containers that still prove they belong to the cached agent homes."""
+        async with self._lock:  # no ensure() can re-adopt a home mid-removal
+            homes = list(self.homes.values())
             self.homes.clear()
-            for n in names:
+            for home in homes:
+                if await self._home_cleanup_status(home) != "verified":
+                    continue
                 try:
-                    await self._exec(rm_argv(n), 30)
+                    await self._exec(rm_argv(home.name), 30)
                 except Exception:  # noqa: BLE001
                     pass
+
 
     def state(self) -> dict[str, Any]:
         now = self.clock()

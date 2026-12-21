@@ -406,19 +406,25 @@ def test_local_runner_timeout_and_cwd(tmp_path):
 def test_docker_runner_argv_and_failure(tmp_path, monkeypatch):
     from avrone.sovereign import CommandResult, DockerRunner
     calls = []
-    results = [CommandResult("x", 1, "", "no daemon")]
+    fail_first_run = {"value": True}
 
     async def fake_exec(self, argv, cmd, timeout, cwd=None):
         calls.append(argv)
-        return results.pop(0) if results else CommandResult(cmd, 0, "ok", "")
+        if argv[1] == "info":
+            return CommandResult(cmd, 0, '["name=seccomp,profile=builtin"]', "")
+        if argv[1] == "run" and fail_first_run["value"]:
+            fail_first_run["value"] = False
+            return CommandResult("x", 1, "", "no daemon")
+        return CommandResult(cmd, 0, "ok", "")
     monkeypatch.setattr(DockerRunner, "_exec", fake_exec)
     d = DockerRunner(rsettings(tmp_path))
     with pytest.raises(RuntimeError, match="no daemon"):
         run(d.start())
-    assert "--network" in calls[0] and calls[0][-3:] == ["img", "sleep", "infinity"]
+    assert calls[0][1] == "info"
+    assert "--network" in calls[1] and calls[1][-3:] == ["img", "sleep", "infinity"]
     d2 = DockerRunner(rsettings(tmp_path, allow_network=True))
     run(d2.start())
-    assert "--network" not in calls[-1]
+    assert calls[-2][1] == "info" and "--network" not in calls[-1]
     assert run(d2.run("ls")).stdout == "ok" and calls[-1][:3] == ["docker", "exec", d2.container]
     run(d2.stop())
     assert calls[-1][:3] == ["docker", "rm", "-f"]

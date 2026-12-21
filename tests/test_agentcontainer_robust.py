@@ -556,6 +556,7 @@ def test_pool_rejects_symlinked_agents_parent_before_resolution(tmp_path):
         "host_cgroupns",
         "host_userns",
         "shared_network_namespace",
+        "custom_network",
         "wrong_image",
         "wrong_agent_label",
         "wrong_home_env",
@@ -612,6 +613,8 @@ def test_pool_never_adopts_running_container_with_weakened_profile(ws, mutation)
             record["HostConfig"]["UsernsMode"] = "host"
         elif mutation == "shared_network_namespace":
             record["HostConfig"]["NetworkMode"] = "container:other"
+        elif mutation == "custom_network":
+            record["HostConfig"]["NetworkMode"] = "agent-private-net"
         elif mutation == "wrong_image":
             record["Config"]["Image"] = "alpine:latest"
         elif mutation == "wrong_agent_label":
@@ -691,6 +694,16 @@ def test_parse_inspect_contract_requires_bridge_when_agent_network_is_enabled(tm
         json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=True
     )
     assert result == (True, str(private), f"{owner.st_uid}:{owner.st_gid}", True)
+    record["HostConfig"]["NetworkMode"] = "default"
+    result = C.parse_inspect_contract(
+        json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=True
+    )
+    assert result[0] is True and result[3] is True
+    record["HostConfig"]["NetworkMode"] = "agent-private-net"
+    result = C.parse_inspect_contract(
+        json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=True
+    )
+    assert result[0] is True and result[3] is False
     record["HostConfig"]["NetworkMode"] = "host"
     result = C.parse_inspect_contract(
         json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=True

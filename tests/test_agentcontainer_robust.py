@@ -45,9 +45,9 @@ class Docker:
                 "Env": self.envs.get(name, ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"]),
             },
             "HostConfig": {
-                "Memory": 536870912,
-                "NanoCpus": 1000000000,
-                "PidsLimit": 512,
+                "Memory": C.mem_mb() * 1024 * 1024,
+                "NanoCpus": int(C.cpus() * 1_000_000_000),
+                "PidsLimit": C.PIDS_LIMIT,
                 "SecurityOpt": ["no-new-privileges"],
                 "CapDrop": ["ALL"],
                 "CapAdd": [],
@@ -63,7 +63,7 @@ class Docker:
                 "RestartPolicy": {"Name": "no"},
             },
             "Mounts": (
-                [{"Type": "bind", "Source": self.running[name], "Destination": "/agent", "RW": True}]
+                [{"Type": "bind", "Source": self.running[name], "Destination": "/agent", "RW": True, "Propagation": "rprivate"}]
                 if self.running.get(name) else []
             ),
         }
@@ -686,7 +686,7 @@ def test_parse_inspect_contract_rejects_extra_mount_and_privileged_state(tmp_pat
             "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
         },
         "HostConfig": {
-            "Memory": 536870912, "NanoCpus": 1000000000, "PidsLimit": 512,
+            "Memory": C.mem_mb() * 1024 * 1024, "NanoCpus": int(C.cpus() * 1_000_000_000), "PidsLimit": C.PIDS_LIMIT,
             "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
             "Privileged": False, "NetworkMode": "none", "PidMode": "", "IpcMode": "private",
             "UTSMode": "", "CgroupnsMode": "private", "Devices": [],
@@ -724,7 +724,7 @@ def test_parse_inspect_contract_requires_bridge_when_agent_network_is_enabled(tm
             "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
         },
         "HostConfig": {
-            "Memory": 536870912, "NanoCpus": 1000000000, "PidsLimit": 512,
+            "Memory": C.mem_mb() * 1024 * 1024, "NanoCpus": int(C.cpus() * 1_000_000_000), "PidsLimit": C.PIDS_LIMIT,
             "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
             "Privileged": False, "NetworkMode": "bridge", "PidMode": "", "IpcMode": "private",
             "UTSMode": "", "CgroupnsMode": "private", "Devices": [],
@@ -849,7 +849,7 @@ def test_parse_inspect_contract_uses_current_configured_resource_values(tmp_path
             "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
         },
         "HostConfig": {
-            "Memory": 536870912, "NanoCpus": 1000000000, "PidsLimit": 512,
+            "Memory": C.mem_mb() * 1024 * 1024, "NanoCpus": int(C.cpus() * 1_000_000_000), "PidsLimit": C.PIDS_LIMIT,
             "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
             "Privileged": False, "NetworkMode": "none", "PidMode": "", "IpcMode": "private",
             "UTSMode": "", "CgroupnsMode": "private", "Devices": [],

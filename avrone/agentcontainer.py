@@ -566,6 +566,7 @@ class _Home:
     created: float = 0.0
     uses: int = 0
     active: int = 0  # commands running in it now (round 60): never reaped while > 0
+    cleanup_pending: bool = False  # blocks new begin() calls while verified docker rm is in flight
     user: str = ""  # configured numeric UID:GID (empty for rootless Docker)
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -695,6 +696,10 @@ class AgentContainerPool:
         any other agent called ensure() (the reaper saw it as idle). Pair with end()."""
         h = self.homes.get(name)
         if h is not None:
+            if h.cleanup_pending:
+                raise RuntimeError(
+                    f"agent {h.agent_dir.name!r} home is being reaped; retry after cleanup finishes"
+                )
             h.active += 1
             h.last_used = self.clock()
 
@@ -747,14 +752,20 @@ class AgentContainerPool:
                 if home.active > 0:
                     continue
                 if status == "verified":
+                    # Block synchronous begin() calls while docker rm is in flight. The lock
+                    # protects async ensure(), but begin() intentionally stays await-free.
+                    home.cleanup_pending = True
                     try:
                         result = await self._exec(rm_argv(home.name), 30)
                     except Exception:  # noqa: BLE001
+                        home.cleanup_pending = False
                         continue
                     if getattr(result, "exit_code", 1) == 0:
+                        self.homes.pop(home.name, None)
                         self.reaped += 1
                         removed.append(home.name)
                     elif not inspect_container_missing(result):
+                        home.cleanup_pending = False
                         continue
                 elif status == "uninspectable":
                     # Keep the cache entry so a transient daemon/permission failure can retry.

@@ -1062,3 +1062,32 @@ def test_reaper_does_not_remove_home_activated_during_inspect(ws):
         assert name not in d.running and d.rms(name) == 1
     asyncio.run(go())
 
+def test_begin_is_blocked_while_verified_idle_home_rm_is_in_flight(ws):
+    class ReapRaceDocker(Docker):
+        def __init__(self):
+            super().__init__()
+            self.pool = None
+            self.name = ""
+            self.begin_was_blocked = False
+
+        async def __call__(self, argv, timeout):
+            if argv[1] == "rm" and self.name:
+                try:
+                    self.pool.begin(self.name)
+                except RuntimeError as exc:
+                    self.begin_was_blocked = "home is being reaped" in str(exc)
+            return await super().__call__(argv, timeout)
+
+    async def go():
+        d, t = ReapRaceDocker(), [0.0]
+        p = pool(d, t)
+        d.pool = p
+        name = await p.ensure(ws / "a")
+        d.name = name
+        t[0] = 30.0
+        assert await p.reap_idle() == [name]
+        assert d.begin_was_blocked is True
+        assert d.rms(name) == 1 and name not in d.running
+        assert name not in p.homes
+    asyncio.run(go())
+

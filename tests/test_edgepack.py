@@ -103,7 +103,7 @@ class FakeDocker:
         if argv[1] == "inspect":
             name = argv[-1]
             if name not in self.running:
-                return CommandResult(" ".join(argv), 1, "", "no such")
+                return CommandResult(" ".join(argv), 1, "", "Error: No such object")
             return CommandResult(" ".join(argv), 0, json.dumps(self.inspect_record(name)), "")
         if argv[1] == "run":
             if self.fail_run:

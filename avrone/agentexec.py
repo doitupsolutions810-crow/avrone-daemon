@@ -70,4 +70,3 @@ def agent_execution_block_reason(ctx: Any) -> str | None:
             "private bind mounts cannot be assigned a safe container identity."
         )
     return None
-    return (

@@ -1003,3 +1003,14 @@ def test_reaper_preserves_cache_when_docker_inspect_is_unavailable(ws):
         assert d.rms(name) == 0 and d.runs() == 1
     asyncio.run(go())
 
+def test_close_removes_verified_persistent_home(ws):
+    async def go():
+        d, t = Docker(), [0.0]
+        p = pool(d, t)
+        name = await p.ensure(ws / "a")
+        await p.close()
+        assert d.rms(name) == 1
+        assert name not in d.running
+        assert not p.homes
+    asyncio.run(go())
+

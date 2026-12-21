@@ -624,13 +624,17 @@ class AgentContainerPool:
             else:
                 running, configured_user = False, ""
 
-            if home is not None and home.active > 0 and (
-                not running or configured_user != expected_user
-            ):
-                raise RuntimeError(
-                    f"agent {d.name!r} container changed or stopped while a command is active; "
-                    "retry after the running command finishes"
-                )
+            if home is not None and home.active > 0:
+                if not running:
+                    raise RuntimeError(
+                        f"agent {d.name!r} container stopped while a command is active; "
+                        "retry after the running command finishes"
+                    )
+                if configured_user != expected_user:
+                    raise RuntimeError(
+                        f"agent {d.name!r} directory ownership changed while its container is active; "
+                        "retry after the running command finishes"
+                    )
 
             if running and configured_user == expected_user:
                 if home is None:

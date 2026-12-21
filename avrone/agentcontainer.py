@@ -346,7 +346,18 @@ def parse_inspect_contract(
     no_devices = (
         not devices and not device_requests and not ports
         and not host.get("PublishAllPorts") and not host.get("VolumesFrom")
-        and str(host.get("UsernsMode", "") or "").lower() != "host"
+        and not host.get("DeviceCgroupRules")
+        and not str(host.get("UsernsMode", "") or "").strip()
+    )
+    no_privilege_escalation = (
+        any(x in ("no-new-privileges", "no-new-privileges:true") for x in security_options)
+        and "no-new-privileges:false" not in security_options
+        and not any(
+            x in ("seccomp=unconfined", "apparmor=unconfined", "label=disable")
+            for x in security_options
+        )
+        and str(host.get("AppArmorProfile", "") or "").lower() != "unconfined"
+        and str(host.get("Runtime", "") or "").lower() in ("", "runc")
     )
 
     def last_env_value(name: str) -> str | None:
@@ -368,8 +379,7 @@ def parse_inspect_contract(
         safe
         and not cap_add
         and host.get("Privileged") is False
-        and any(x == "no-new-privileges" or x.startswith("no-new-privileges:")
-                for x in security_options)
+        and no_privilege_escalation
         and network_mode == ("bridge" if allow_network else "none")
         and isolated_namespaces
         and no_devices

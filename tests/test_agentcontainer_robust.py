@@ -567,11 +567,14 @@ def test_pool_rejects_symlinked_agents_parent_before_resolution(tmp_path):
         "wrong_command",
         "unbounded_memory",
         "excessive_memory",
+        "lower_memory",
         "boolean_memory",
         "unbounded_cpu",
         "excessive_cpu",
+        "lower_cpu",
         "unbounded_pids",
         "excessive_pids",
+        "lower_pids",
         "wrong_image",
         "wrong_agent_label",
         "wrong_home_env",
@@ -638,16 +641,22 @@ def test_pool_never_adopts_running_container_with_weakened_profile(ws, mutation)
             record["HostConfig"]["Memory"] = 0
         elif mutation == "excessive_memory":
             record["HostConfig"]["Memory"] = (C.MAX_MEM_MB + 1) * 1024 * 1024
+        elif mutation == "lower_memory":
+            record["HostConfig"]["Memory"] = 256 * 1024 * 1024
         elif mutation == "boolean_memory":
             record["HostConfig"]["Memory"] = True
         elif mutation == "unbounded_cpu":
             record["HostConfig"]["NanoCpus"] = 0
         elif mutation == "excessive_cpu":
             record["HostConfig"]["NanoCpus"] = int(C.MAX_CPUS * 1_000_000_000) + 1
+        elif mutation == "lower_cpu":
+            record["HostConfig"]["NanoCpus"] = 500_000_000
         elif mutation == "unbounded_pids":
             record["HostConfig"]["PidsLimit"] = -1
         elif mutation == "excessive_pids":
             record["HostConfig"]["PidsLimit"] = C.PIDS_LIMIT + 1
+        elif mutation == "lower_pids":
+            record["HostConfig"]["PidsLimit"] = C.PIDS_LIMIT - 1
         elif mutation == "wrong_image":
             record["Config"]["Image"] = "alpine:latest"
         elif mutation == "wrong_agent_label":
@@ -826,4 +835,38 @@ def test_parse_docker_context_name_is_bounded_and_unambiguous(raw, want):
 def test_docker_context_inspect_argv_refuses_invalid_context_name(bad_context):
     with pytest.raises(ValueError, match="invalid Docker context name"):
         C.docker_context_inspect_argv(bad_context)
+
+def test_parse_inspect_contract_uses_current_configured_resource_values(tmp_path, monkeypatch):
+    private = tmp_path / "alpha"
+    private.mkdir()
+    owner = private.stat()
+    record = {
+        "State": {"Running": True},
+        "Config": {
+            "Image": "python:3.12-slim", "User": f"{owner.st_uid}:{owner.st_gid}",
+            "WorkingDir": "/agent", "Entrypoint": ["sleep"], "Cmd": ["infinity"],
+            "Labels": {"avrone.agent-home": "1", "avrone.agent": "alpha"},
+            "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
+        },
+        "HostConfig": {
+            "Memory": 536870912, "NanoCpus": 1000000000, "PidsLimit": 512,
+            "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
+            "Privileged": False, "NetworkMode": "none", "PidMode": "", "IpcMode": "private",
+            "UTSMode": "", "CgroupnsMode": "private", "Devices": [],
+            "DeviceRequests": [], "PortBindings": {}, "RestartPolicy": {"Name": "no"},
+        },
+        "Mounts": [{
+            "Type": "bind", "Source": str(private), "Destination": "/agent",
+            "RW": True, "Propagation": "rprivate",
+        }],
+    }
+    before = C.parse_inspect_contract(
+        json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=False
+    )
+    assert before[3] is True
+    monkeypatch.setenv("AVRONE_AGENT_MEM_MB", "256")
+    changed = C.parse_inspect_contract(
+        json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=False
+    )
+    assert changed[0] is True and changed[3] is False
 

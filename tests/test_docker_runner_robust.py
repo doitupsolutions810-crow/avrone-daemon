@@ -23,6 +23,9 @@ FAKE_DOCKER = r'''#!/bin/bash
 S=$FAKE_DOCKER_STATE; echo "$*" >> "$S/log"
 sub=$1; shift
 case "$sub" in
+  context)
+    printf '"%s"\\n' "${FAKE_DOCKER_CONTEXT_ENDPOINT:-unix:///var/run/docker.sock}"
+    exit 0;;
   info)
     case "$FAKE_DOCKER_USERNS" in
       rootless) echo '["name=rootless","name=seccomp"]';;
@@ -407,4 +410,25 @@ def test_pool_created_before_start_receives_probed_userns_mode(tmp_path, fake, m
     run(runner.start())
     assert runner.userns_mode == "rootless"
     assert pool.userns_mode == "rootless"
+
+def test_remote_docker_host_is_refused_before_any_startup_command(tmp_path, fake, monkeypatch):
+    monkeypatch.setenv("DOCKER_HOST", "ssh://builder@example.com")
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    runner = DockerRunner(_settings(tmp_path))
+    with pytest.raises(RuntimeError, match="verified local Docker endpoint"):
+        run(runner.start())
+    assert fake.log() == []
+    assert not runner.workspace.exists()
+
+
+def test_explicit_docker_context_overrides_remote_docker_host(tmp_path, fake, monkeypatch):
+    monkeypatch.setenv("DOCKER_CONTEXT", "local-development")
+    monkeypatch.setenv("DOCKER_HOST", "ssh://ignored@example.com")
+    monkeypatch.setenv("FAKE_DOCKER_CONTEXT_ENDPOINT", "unix:///run/user/1000/docker.sock")
+    runner = DockerRunner(_settings(tmp_path))
+    run(runner.start())
+    log = fake.log()
+    assert log[0].startswith("context inspect local-development --format ")
+    assert log[1].startswith("info --format ")
+    assert runner.userns_mode == "rootful"
 

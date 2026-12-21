@@ -75,9 +75,9 @@ class FakeDocker:
                 "Env": self.envs.get(name, ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"]),
             },
             "HostConfig": {
-                "Memory": 536870912,
-                "NanoCpus": 1000000000,
-                "PidsLimit": 512,
+                "Memory": ac.mem_mb() * 1024 * 1024,
+                "NanoCpus": int(ac.cpus() * 1_000_000_000),
+                "PidsLimit": ac.PIDS_LIMIT,
                 "SecurityOpt": ["no-new-privileges"],
                 "CapDrop": ["ALL"],
                 "CapAdd": [],
@@ -93,7 +93,7 @@ class FakeDocker:
                 "RestartPolicy": {"Name": "no"},
             },
             "Mounts": (
-                [{"Type": "bind", "Source": self.mounts[name], "Destination": "/agent", "RW": True}]
+                [{"Type": "bind", "Source": self.mounts[name], "Destination": "/agent", "RW": True, "Propagation": "rprivate"}]
                 if self.mounts.get(name) else []
             ),
         }

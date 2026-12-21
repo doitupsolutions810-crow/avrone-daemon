@@ -500,3 +500,14 @@ def test_invalid_docker_context_environment_fails_before_docker(tmp_path, fake, 
     assert fake.log() == []
     assert not runner.workspace.exists()
 
+def test_remote_docker_context_overrides_local_docker_host(tmp_path, fake, monkeypatch):
+    monkeypatch.setenv("DOCKER_CONTEXT", "remote-builder")
+    monkeypatch.setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+    monkeypatch.setenv("FAKE_DOCKER_CONTEXT_ENDPOINT", "ssh://builder@example.com")
+    runner = DockerRunner(_settings(tmp_path))
+    with pytest.raises(RuntimeError, match="verified local Docker endpoint"):
+        run(runner.start())
+    log = fake.log()
+    assert len(log) == 1 and log[0].startswith("context inspect remote-builder --format ")
+    assert not any(line.startswith("info ") or line.startswith("run ") for line in log)
+

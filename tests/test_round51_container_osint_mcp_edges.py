@@ -58,6 +58,8 @@ def _inspect_record(path: Path, user: str, agent_id: str, *, running: bool = Tru
             "Image": "img",
             "User": user,
             "WorkingDir": "/agent",
+            "Entrypoint": ["sleep"],
+            "Cmd": ["infinity"],
             "Labels": {"avrone.agent-home": "1", "avrone.agent": agent_id},
             "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
         },

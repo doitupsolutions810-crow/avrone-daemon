@@ -227,7 +227,7 @@ class FakeDocker:
         if argv[1] == "inspect":
             up = name in self.running
             out = json.dumps(self.inspect_record(name)) if up else ""
-            return SimpleNamespace(exit_code=0 if up else 1, stdout=out, stderr="")
+            return SimpleNamespace(exit_code=0 if up else 1, stdout=out, stderr="" if up else "Error: No such object")
         if argv[1] == "rm":
             await asyncio.sleep(0)
             self.running.discard(name)

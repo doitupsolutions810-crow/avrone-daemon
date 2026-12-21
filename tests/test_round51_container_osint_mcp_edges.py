@@ -52,7 +52,9 @@ class Docker:
 
 
 def _pool(fake, tmp_path):
-    return ac.AgentContainerPool(fake, "img", False, node="n1", clock=lambda: 100.0, idle=600)
+    return ac.AgentContainerPool(
+        fake, "img", False, node="n1", clock=lambda: 100.0, idle=600, userns_mode="rootful"
+    )
 
 
 @pytest.mark.parametrize("state", ["true", "false"])
@@ -68,15 +70,21 @@ def test_foreign_container_is_neither_adopted_nor_removed(tmp_path, state):
     assert fake.verbs() == ["inspect"] and pool.homes == {}
 
 
-def test_own_container_adopted_and_old_output_still_accepted(tmp_path):
+def test_owned_container_requires_modern_mount_and_user_provenance(tmp_path):
     mine = tmp_path / "agents" / "coder"
     mine.mkdir(parents=True)
-    fake = Docker(f"true|{mine.resolve()}")
+    owner = mine.stat()
+    fake = Docker(f"true|{owner.st_uid}:{owner.st_gid}|{mine.resolve()}")
     assert run(_pool(fake, tmp_path).ensure(mine)).endswith("coder") and fake.verbs() == ["inspect"]
-    fake2 = Docker("true")  # pre-v0.44 format / older docker: no mount reported
-    run(_pool(fake2, tmp_path).ensure(mine))
+
+    # Legacy output without both mount and configured user is not safe to adopt or remove.
+    fake2 = Docker("true")
+    with pytest.raises(ac.ForeignContainer, match="no verifiable /agent mount"):
+        run(_pool(fake2, tmp_path).ensure(mine))
     assert fake2.verbs() == ["inspect"]
-    fake3 = Docker(f"false|{mine.resolve()}")  # our own stopped leftover: replaced as before
+
+    # A stopped but fully identified container owned by this exact home can be replaced.
+    fake3 = Docker(f"false|{owner.st_uid}:{owner.st_gid}|{mine.resolve()}")
     run(_pool(fake3, tmp_path).ensure(mine))
     assert fake3.verbs() == ["inspect", "rm", "run"]
 

@@ -66,6 +66,8 @@ class FakeDocker:
                 "Image": self.images.get(name, "img"),
                 "User": self.users.get(name, ""),
                 "WorkingDir": "/agent",
+                "Entrypoint": ["sleep"],
+                "Cmd": ["infinity"],
                 "Labels": self.labels.get(name, {
                     "avrone.agent-home": "1",
                     "avrone.agent": name.rsplit("-", 1)[-1],

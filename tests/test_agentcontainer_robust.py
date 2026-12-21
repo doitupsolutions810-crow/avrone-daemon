@@ -545,6 +545,8 @@ def test_pool_rejects_symlinked_agents_parent_before_resolution(tmp_path):
     "mutation",
     [
         "extra_mount",
+        "shared_mount_propagation",
+        "missing_mount_propagation",
         "missing_cap_drop",
         "extra_capability",
         "privileged",
@@ -595,8 +597,13 @@ def test_pool_never_adopts_running_container_with_weakened_profile(ws, mutation)
         record = d.inspect_record(name)
         if mutation == "extra_mount":
             record["Mounts"].append({
-                "Type": "bind", "Source": str(ws.parent), "Destination": "/host", "RW": True
+                "Type": "bind", "Source": str(ws.parent), "Destination": "/host", "RW": True,
+                "Propagation": "rprivate",
             })
+        elif mutation == "shared_mount_propagation":
+            record["Mounts"][0]["Propagation"] = "rshared"
+        elif mutation == "missing_mount_propagation":
+            record["Mounts"][0].pop("Propagation")
         elif mutation == "missing_cap_drop":
             record["HostConfig"]["CapDrop"] = []
         elif mutation == "extra_capability":

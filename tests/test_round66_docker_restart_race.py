@@ -23,6 +23,8 @@ class FakeDocker:
 
     async def __call__(self, argv, cmd, timeout, *a, **k):
         op = argv[1]
+        if op == "info":
+            return CommandResult(cmd, 0, '["name=seccomp,profile=builtin"]', "")
         if op == "run":
             name = argv[argv.index("--name") + 1]
             await asyncio.sleep(0.02)

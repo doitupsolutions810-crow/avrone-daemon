@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -15,13 +16,51 @@ class R:
 
 
 class Docker:
-    """Fake docker: tracks running containers and every argv."""
+    """Fake Docker with an inspect record matching the hardened home contract."""
 
     def __init__(self, inspect_bytes=False):
         self.calls: list[list[str]] = []
         self.running: dict[str, str] = {}
         self.users: dict[str, str] = {}
+        self.images: dict[str, str] = {}
+        self.labels: dict[str, dict[str, str]] = {}
+        self.envs: dict[str, list[str]] = {}
+        self.networks: dict[str, str] = {}
         self.inspect_bytes = inspect_bytes
+
+    def inspect_record(self, name):
+        return {
+            "State": {"Running": True},
+            "Config": {
+                "Image": self.images.get(name, "python:3.12-slim"),
+                "User": self.users.get(name, ""),
+                "WorkingDir": "/agent",
+                "Labels": self.labels.get(name, {
+                    "avrone.agent-home": "1",
+                    "avrone.agent": name.rsplit("-", 1)[-1],
+                }),
+                "Env": self.envs.get(name, ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"]),
+            },
+            "HostConfig": {
+                "SecurityOpt": ["no-new-privileges"],
+                "CapDrop": ["ALL"],
+                "CapAdd": [],
+                "Privileged": False,
+                "NetworkMode": self.networks.get(name, "none"),
+                "PidMode": "",
+                "IpcMode": "private",
+                "UTSMode": "",
+                "CgroupnsMode": "private",
+                "Devices": [],
+                "DeviceRequests": [],
+                "PortBindings": {},
+                "RestartPolicy": {"Name": "no"},
+            },
+            "Mounts": (
+                [{"Type": "bind", "Source": self.running[name], "Destination": "/agent", "RW": True}]
+                if self.running.get(name) else []
+            ),
+        }
 
     async def __call__(self, argv, timeout):
         self.calls.append(list(argv))
@@ -30,17 +69,35 @@ class Docker:
             name = argv[-1]
             if name not in self.running:
                 return R(1, "", "Error: No such object")
-            out = f"true|{self.users.get(name, '')}|{self.running[name]}\n"
+            out = json.dumps(self.inspect_record(name))
             return R(0, out.encode() if self.inspect_bytes else out)
         if op == "rm":
-            self.running.pop(argv[-1], None)
-            self.users.pop(argv[-1], None)
+            name = argv[-1]
+            self.running.pop(name, None)
+            self.users.pop(name, None)
+            self.images.pop(name, None)
+            self.labels.pop(name, None)
+            self.envs.pop(name, None)
+            self.networks.pop(name, None)
             return R(0)
         if op == "run":
             name = argv[argv.index("--name") + 1]
             src = next(a for a in argv if a.endswith(":/agent") or "source=" in a)
             self.running[name] = src.rsplit(":/agent", 1)[0] if src.endswith(":/agent") else src
             self.users[name] = argv[argv.index("--user") + 1] if "--user" in argv else ""
+            self.images[name] = argv[-3]
+            self.labels[name] = {
+                item.split("=", 1)[0]: item.split("=", 1)[1]
+                for idx, item in enumerate(argv)
+                if idx > 0 and argv[idx - 1] == "--label"
+            }
+            self.envs[name] = [
+                argv[idx + 1] for idx, item in enumerate(argv[:-1]) if item == "-e"
+            ]
+            self.networks[name] = (
+                "none" if "--network" in argv and argv[argv.index("--network") + 1] == "none"
+                else "bridge"
+            )
             return R(0, "id")
         return R(0)
 
@@ -369,6 +426,10 @@ def test_existing_legacy_root_home_is_recreated_with_private_owner(ws):
         name = C.container_name("n", "a")
         d.running[name] = str((ws / "a").resolve())
         d.users[name] = ""  # older container was created with the image's root default
+        d.images[name] = "python:3.12-slim"
+        d.labels[name] = {"avrone.agent-home": "1", "avrone.agent": "a"}
+        d.envs[name] = ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"]
+        d.networks[name] = "none"
         p = pool(d, t)
         assert await p.ensure(ws / "a") == name
         owner = (ws / "a").stat()
@@ -394,6 +455,9 @@ def test_existing_container_without_mount_provenance_is_not_removed(ws):
         name = C.container_name("n", "a")
         d.running[name] = ""
         d.users[name] = ""
+        d.images[name] = "python:3.12-slim"
+        d.labels[name] = {"avrone.agent-home": "1", "avrone.agent": "a"}
+        d.envs[name] = ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"]
         with pytest.raises(C.ForeignContainer, match="no verifiable /agent mount"):
             await pool(d, t).ensure(ws / "a")
         assert d.rms(name) == 0 and d.runs() == 0

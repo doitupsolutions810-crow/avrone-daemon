@@ -93,7 +93,7 @@ class Docker:
             src = next(a for a in argv if a.endswith(":/agent") or "source=" in a)
             self.running[name] = src.rsplit(":/agent", 1)[0] if src.endswith(":/agent") else src
             self.users[name] = argv[argv.index("--user") + 1] if "--user" in argv else ""
-            self.images[name] = argv[-3]
+            self.images[name] = argv[-2]
             self.labels[name] = {
                 item.split("=", 1)[0]: item.split("=", 1)[1]
                 for idx, item in enumerate(argv)

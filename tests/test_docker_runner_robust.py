@@ -45,7 +45,7 @@ case "$sub" in
     u=$(cat "$S/u-$n" 2>/dev/null); m=$(cat "$S/m-$n" 2>/dev/null)
     src=${m%:/agent}; img=$(cat "$S/i-$n" 2>/dev/null)
     network=$(cat "$S/n-$n" 2>/dev/null); agent=$(cat "$S/l-$n" 2>/dev/null)
-    printf '{"State":{"Running":true},"Config":{"Image":"%s","User":"%s","WorkingDir":"/agent","Entrypoint":["sleep"],"Cmd":["infinity"],"Labels":{"avrone.agent-home":"1","avrone.agent":"%s"},"Env":["AVRONE_AGENT_DIR=/agent","HOME=/agent"]},"HostConfig":{"Memory":536870912,"NanoCpus":1000000000,"PidsLimit":512,"SecurityOpt":["no-new-privileges"],"CapDrop":["ALL"],"CapAdd":[],"Privileged":false,"NetworkMode":"%s","PidMode":"","IpcMode":"private","UTSMode":"","CgroupnsMode":"private","Devices":[],"DeviceRequests":[],"PortBindings":{},"RestartPolicy":{"Name":"no"}},"Mounts":[{"Type":"bind","Source":"%s","Destination":"/agent","RW":true}]}\n' "$img" "$u" "$agent" "$network" "$src"
+    printf '{"State":{"Running":true},"Config":{"Image":"%s","User":"%s","WorkingDir":"/agent","Entrypoint":["sleep"],"Cmd":["infinity"],"Labels":{"avrone.agent-home":"1","avrone.agent":"%s"},"Env":["AVRONE_AGENT_DIR=/agent","HOME=/agent"]},"HostConfig":{"Memory":536870912,"NanoCpus":1000000000,"PidsLimit":512,"SecurityOpt":["no-new-privileges"],"CapDrop":["ALL"],"CapAdd":[],"Privileged":false,"NetworkMode":"%s","PidMode":"","IpcMode":"private","UTSMode":"","CgroupnsMode":"private","Devices":[],"DeviceRequests":[],"PortBindings":{},"RestartPolicy":{"Name":"no"}},"Mounts":[{"Type":"bind","Source":"%s","Destination":"/agent","RW":true,"Propagation":"rprivate"}]}\n' "$img" "$u" "$agent" "$network" "$src"
     exit 0;;
   rm)
     n=${@: -1}; rm -f "$S/c-$n" "$S/u-$n" "$S/m-$n" "$S/i-$n" "$S/n-$n" "$S/l-$n"; echo "$n"; exit 0;;

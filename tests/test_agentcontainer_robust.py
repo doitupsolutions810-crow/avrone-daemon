@@ -36,6 +36,8 @@ class Docker:
                 "Image": self.images.get(name, "python:3.12-slim"),
                 "User": self.users.get(name, ""),
                 "WorkingDir": "/agent",
+                "Entrypoint": ["sleep"],
+                "Cmd": ["infinity"],
                 "Labels": self.labels.get(name, {
                     "avrone.agent-home": "1",
                     "avrone.agent": name.rsplit("-", 1)[-1],
@@ -295,7 +297,8 @@ def test_persistent_run_argv_refuses_flag_image(tmp_path):
     with pytest.raises(ValueError):
         C.persistent_run_argv("n", tmp_path, "--privileged", False)
     argv = C.persistent_run_argv("n", tmp_path, "alpine", False, userns_mode="rootful")
-    assert argv[-3:] == ["alpine", "sleep", "infinity"] and "--privileged" not in argv
+    assert argv[-2:] == ["alpine", "infinity"] and "--privileged" not in argv
+    assert argv[argv.index("--entrypoint") + 1] == "sleep"
 
 
 def test_pool_with_flag_image_never_runs_docker(ws):
@@ -560,6 +563,8 @@ def test_pool_rejects_symlinked_agents_parent_before_resolution(tmp_path):
         "host_userns",
         "shared_network_namespace",
         "custom_network",
+        "wrong_entrypoint",
+        "wrong_command",
         "unbounded_memory",
         "excessive_memory",
         "boolean_memory",
@@ -625,6 +630,10 @@ def test_pool_never_adopts_running_container_with_weakened_profile(ws, mutation)
             record["HostConfig"]["NetworkMode"] = "container:other"
         elif mutation == "custom_network":
             record["HostConfig"]["NetworkMode"] = "agent-private-net"
+        elif mutation == "wrong_entrypoint":
+            record["Config"]["Entrypoint"] = ["/bin/sh"]
+        elif mutation == "wrong_command":
+            record["Config"]["Cmd"] = ["sleep", "999"]
         elif mutation == "unbounded_memory":
             record["HostConfig"]["Memory"] = 0
         elif mutation == "excessive_memory":
@@ -663,7 +672,7 @@ def test_parse_inspect_contract_rejects_extra_mount_and_privileged_state(tmp_pat
         "State": {"Running": True},
         "Config": {
             "Image": "python:3.12-slim", "User": f"{owner.st_uid}:{owner.st_gid}",
-            "WorkingDir": "/agent",
+            "WorkingDir": "/agent", "Entrypoint": ["sleep"], "Cmd": ["infinity"],
             "Labels": {"avrone.agent-home": "1", "avrone.agent": "alpha"},
             "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
         },
@@ -701,7 +710,7 @@ def test_parse_inspect_contract_requires_bridge_when_agent_network_is_enabled(tm
         "State": {"Running": True},
         "Config": {
             "Image": "python:3.12-slim", "User": f"{owner.st_uid}:{owner.st_gid}",
-            "WorkingDir": "/agent",
+            "WorkingDir": "/agent", "Entrypoint": ["sleep"], "Cmd": ["infinity"],
             "Labels": {"avrone.agent-home": "1", "avrone.agent": "alpha"},
             "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
         },

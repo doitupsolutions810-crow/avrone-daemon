@@ -171,7 +171,7 @@ def test_docker_runner_start_mounts_a_colon_workspace(tmp_path, monkeypatch):
 
     async def fake_exec(argv, cmd, timeout, cwd=None, **kw):
         if argv[1] == "context":
-            out = "default\\n" if argv[2] == "show" else '"unix:///var/run/docker.sock"'
+            out = "default\n" if argv[2] == "show" else '"unix:///var/run/docker.sock"'
             return CommandResult(cmd=cmd, exit_code=0, stdout=out, stderr="")
         if argv[1] == "info":
             return CommandResult(cmd=cmd, exit_code=0, stdout='["name=seccomp,profile=builtin"]', stderr="")

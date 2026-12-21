@@ -688,7 +688,7 @@ class AgentContainerPool:
             return "uninspectable"
         if getattr(inspected, "exit_code", 1) != 0:
             return "missing" if inspect_container_missing(inspected) else "uninspectable"
-        running, source, _user, safe = parse_inspect_contract(
+        _running, source, _user, safe = parse_inspect_contract(
             getattr(inspected, "stdout", ""),
             image=self.image,
             agent_id=home.agent_dir.name,

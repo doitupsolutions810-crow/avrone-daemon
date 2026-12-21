@@ -311,3 +311,113 @@ def test_per_command_agent_container_mounts_only_private_writable_home(tmp_path,
     assert (alpha / "write-check.txt").read_text(encoding="utf-8") == "private-write-ok"
     assert not (beta / "write-check.txt").exists()
 
+@pytest.mark.integration
+def test_real_docker_persistent_home_can_be_re_adopted(tmp_path):
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip("Docker CLI is not installed")
+    try:
+        info = subprocess.run([docker, "info"], capture_output=True, text=True, timeout=10, check=False)
+        security = subprocess.run(
+            [docker, "info", "--format", "{{json .SecurityOptions}}"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.skip("Docker daemon did not answer within 10 seconds")
+    if info.returncode != 0 or security.returncode != 0:
+        pytest.skip("Docker daemon is unavailable")
+    userns_mode = agentcontainer.docker_userns_mode(security.stdout)
+    if userns_mode not in {"rootful", "rootless"}:
+        pytest.skip(f"private bind-mount ID mapping is unsupported: {userns_mode}")
+    image = os.environ.get("AVRONE_TEST_DOCKER_IMAGE", "python:3.12-slim")
+    if subprocess.run([docker, "image", "inspect", image], capture_output=True, timeout=15, check=False).returncode != 0:
+        pytest.skip(f"required integration image is not locally available: {image}")
+
+    workspace = tmp_path / "workspace"
+    agent_id = "adopt-" + uuid.uuid4().hex[:8]
+    home = agentfs.agent_dir(workspace, agent_id)
+    (home / "persistent-marker.txt").write_text("private-home", encoding="utf-8")
+
+    async def exec_fn(argv, timeout):
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+        return SimpleNamespace(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+
+    node = "adopt-test-" + uuid.uuid4().hex[:8]
+    creator = agentcontainer.AgentContainerPool(
+        exec_fn, image, False, node=node, idle=60, userns_mode=userns_mode
+    )
+    adopter = agentcontainer.AgentContainerPool(
+        exec_fn, image, False, node=node, idle=60, userns_mode=userns_mode
+    )
+    name = agentcontainer.container_name(node, agent_id)
+    try:
+        assert awaitable_run(creator.ensure(home)) == name
+        assert awaitable_run(adopter.ensure(home)) == name
+        assert adopter.created == 0
+        assert adopter.homes[name].user == (
+            f"{home.stat().st_uid}:{home.stat().st_gid}" if userns_mode == "rootful" else "0:0"
+        )
+    finally:
+        awaitable_run(adopter.close())
+        awaitable_run(creator.close())
+
+
+@pytest.mark.integration
+def test_real_docker_refuses_same_name_home_with_extra_host_mount(tmp_path):
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip("Docker CLI is not installed")
+    try:
+        info = subprocess.run([docker, "info"], capture_output=True, text=True, timeout=10, check=False)
+        security = subprocess.run(
+            [docker, "info", "--format", "{{json .SecurityOptions}}"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.skip("Docker daemon did not answer within 10 seconds")
+    if info.returncode != 0 or security.returncode != 0:
+        pytest.skip("Docker daemon is unavailable")
+    userns_mode = agentcontainer.docker_userns_mode(security.stdout)
+    if userns_mode not in {"rootful", "rootless"}:
+        pytest.skip(f"private bind-mount ID mapping is unsupported: {userns_mode}")
+    image = os.environ.get("AVRONE_TEST_DOCKER_IMAGE", "python:3.12-slim")
+    if subprocess.run([docker, "image", "inspect", image], capture_output=True, timeout=15, check=False).returncode != 0:
+        pytest.skip(f"required integration image is not locally available: {image}")
+
+    workspace = tmp_path / "workspace"
+    agent_id = "tamper-" + uuid.uuid4().hex[:8]
+    home = agentfs.agent_dir(workspace, agent_id)
+    node = "tamper-test-" + uuid.uuid4().hex[:8]
+    name = agentcontainer.container_name(node, agent_id)
+    owner_args = agentcontainer.mount_user_args(home, userns_mode)
+    argv = agentcontainer.persistent_run_argv(
+        name, home, image, allow_network=False, agent_id=agent_id, userns_mode=userns_mode
+    )
+    image_index = argv.index(image)
+    argv[image_index:image_index] = ["-v", f"{workspace.resolve()}:/workspace-extra"]
+    started = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
+    assert started.returncode == 0, started.stderr
+
+    async def exec_fn(args, timeout):
+        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False)
+        return SimpleNamespace(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+
+    pool = agentcontainer.AgentContainerPool(
+        exec_fn, image, False, node=node, idle=60, userns_mode=userns_mode
+    )
+    try:
+        with pytest.raises(agentcontainer.ForeignContainer, match="unverified mounts or security settings"):
+            awaitable_run(pool.ensure(home))
+        inspect = subprocess.run(
+            [docker, "inspect", "--format", "{{.State.Running}}", name],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        assert inspect.returncode == 0 and inspect.stdout.strip() == "true"
+        assert not pool.homes
+    finally:
+        subprocess.run([docker, "rm", "-f", name], capture_output=True, text=True, timeout=20, check=False)
+
+
+def awaitable_run(coroutine):
+    return asyncio.run(coroutine)
+

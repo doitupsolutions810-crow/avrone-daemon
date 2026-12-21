@@ -1032,3 +1032,33 @@ def test_close_removes_verified_persistent_home(ws):
         assert not p.homes
     asyncio.run(go())
 
+def test_reaper_does_not_remove_home_activated_during_inspect(ws):
+    class ActivatesDuringInspect(Docker):
+        def __init__(self):
+            super().__init__()
+            self.pool = None
+            self.name = ""
+            self.activate_once = False
+
+        async def __call__(self, argv, timeout):
+            if self.activate_once and argv[1] == "inspect":
+                self.activate_once = False
+                self.pool.begin(self.name)
+            return await super().__call__(argv, timeout)
+
+    async def go():
+        d, t = ActivatesDuringInspect(), [0.0]
+        p = pool(d, t)
+        d.pool = p
+        name = await p.ensure(ws / "a")
+        d.name = name
+        t[0] = 30.0
+        d.activate_once = True
+        assert await p.reap_idle() == []
+        assert p.homes[name].active == 1
+        assert name in d.running and d.rms(name) == 0
+        p.end(name)
+        assert await p.reap_idle() == [name]
+        assert name not in d.running and d.rms(name) == 1
+    asyncio.run(go())
+

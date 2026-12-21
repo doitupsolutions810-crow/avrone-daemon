@@ -179,9 +179,11 @@ def test_persistent_run_argv_hardening(tmp_path):
     assert argv[argv.index("--network") + 1] == "none"
     assert argv.count("-v") == 1 and argv[argv.index("-v") + 1] == f"{d}:/agent"   # ONLY the agent dir
     assert argv[argv.index("-w") + 1] == "/agent" and "AVRONE_AGENT_DIR=/agent" in argv
-    assert argv[-3:] == ["img:1", "sleep", "infinity"]
+    assert argv[argv.index("--entrypoint") + 1] == "sleep"
+    assert argv[-2:] == ["img:1", "infinity"]
     net = _run_argv("n", d, "img", allow_network=True)
     assert "--network" not in net and net[net.index("--memory") + 1] == "512m"
+    assert net[net.index("--entrypoint") + 1] == "sleep" and net[-2:] == ["img", "infinity"]
 
 
 def test_exec_inspect_rm_argv():

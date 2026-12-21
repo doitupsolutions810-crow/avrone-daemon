@@ -365,8 +365,13 @@ class DockerRunner(Runner):
     async def start(self) -> None:
         # Private bind mounts are meaningful only when the daemon runs on this host. A remote
         # Docker context would interpret workspace paths and numeric UIDs on another machine.
-        context_argv = agentcontainer.docker_context_probe_argv()
-        if context_argv is None:
+        try:
+            context_argv = agentcontainer.docker_context_probe_argv()
+        except (TypeError, ValueError):
+            context_argv = []
+        if not context_argv:
+            endpoint = ""
+        elif context_argv is None:
             endpoint = os.environ.get("DOCKER_HOST", "").strip()
         else:
             context = await self._exec(context_argv, "docker context selection", 30)

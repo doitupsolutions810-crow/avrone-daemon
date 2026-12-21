@@ -143,7 +143,7 @@ def test_hardening_junk_limits(mem, cpu):
 def test_idle_junk(tmp_path, idle):
     now = [0.0]
     fake = Docker(None)
-    pool = ac.AgentContainerPool(fake, "img", False, node="n", clock=lambda: now[0], idle=idle)
+    pool = ac.AgentContainerPool(fake, "img", False, node="n", clock=lambda: now[0], idle=idle, userns_mode="rootful")
     d = tmp_path / "a"
     d.mkdir()
     run(pool.ensure(d))

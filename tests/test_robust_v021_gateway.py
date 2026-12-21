@@ -204,7 +204,7 @@ class FakeDocker:
 def test_reaper_never_removes_a_container_ensure_just_handed_out(tmp_path):
     async def one(it):
         docker, now = FakeDocker(), [0.0]
-        pool = AgentContainerPool(docker, "img", False, node="n", clock=lambda: now[0], idle=10)
+        pool = AgentContainerPool(docker, "img", False, node="n", clock=lambda: now[0], idle=10, userns_mode="rootful")
         a, b = tmp_path / f"{it}" / "alpha", tmp_path / f"{it}" / "beta"
         a.mkdir(parents=True)
         b.mkdir()

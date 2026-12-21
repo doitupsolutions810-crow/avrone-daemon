@@ -342,15 +342,20 @@ def parse_inspect_contract(
     )
     no_devices = not devices and not device_requests and not ports
 
-    safe = (
+    def last_env_value(name: str) -> str | None:
+        values = [item.partition("=")[2] for item in env if item.startswith(name + "=")]
+        return values[-1] if values else None
+
+    safe = bool(
         mount_ok
         and config.get("Image") == image
         and config.get("WorkingDir") == agentfs.CONTAINER_AGENT_MOUNT
         and labels.get("avrone.agent-home") == "1"
         and labels.get("avrone.agent") == agentfs.sanitize_agent_id(agent_id)
-        and env.count(f"AVRONE_AGENT_DIR={agentfs.CONTAINER_AGENT_MOUNT}") == 1
-        and env.count(f"HOME={agentfs.CONTAINER_AGENT_MOUNT}") == 1
-        and "ALL" in cap_drop if isinstance(cap_drop, list) else False
+        and last_env_value("AVRONE_AGENT_DIR") == agentfs.CONTAINER_AGENT_MOUNT
+        and last_env_value("HOME") == agentfs.CONTAINER_AGENT_MOUNT
+        and isinstance(cap_drop, list)
+        and "ALL" in cap_drop
     )
     safe = bool(
         safe

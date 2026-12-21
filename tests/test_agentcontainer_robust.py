@@ -1113,3 +1113,55 @@ def test_pool_refuses_non_agent_home_paths_before_docker(tmp_path, ws, layout):
         assert d.calls == []
     asyncio.run(go())
 
+def test_begin_is_blocked_during_shutdown_inspect_and_remove(ws):
+    class CloseRaceDocker(Docker):
+        def __init__(self):
+            super().__init__()
+            self.pool = None
+            self.name = ""
+            self.begin_was_blocked = False
+
+        async def __call__(self, argv, timeout):
+            if argv[1] == "inspect" and self.name:
+                try:
+                    self.pool.begin(self.name)
+                except RuntimeError as exc:
+                    self.begin_was_blocked = "home is being reaped" in str(exc)
+            return await super().__call__(argv, timeout)
+
+    async def go():
+        d, t = CloseRaceDocker(), [0.0]
+        p = pool(d, t)
+        d.pool = p
+        name = await p.ensure(ws / "a")
+        d.name = name
+        await p.close()
+        assert d.begin_was_blocked is True
+        assert d.rms(name) == 1 and name not in d.running
+        assert name not in p.homes
+    asyncio.run(go())
+
+
+def test_close_preserves_home_when_inspect_is_unavailable(ws):
+    class FlakyDocker(Docker):
+        def __init__(self):
+            super().__init__()
+            self.fail_inspect = False
+
+        async def __call__(self, argv, timeout):
+            if self.fail_inspect and argv[1] == "inspect":
+                self.calls.append(list(argv))
+                return R(1, "", "permission denied")
+            return await super().__call__(argv, timeout)
+
+    async def go():
+        d, t = FlakyDocker(), [0.0]
+        p = pool(d, t)
+        name = await p.ensure(ws / "a")
+        d.fail_inspect = True
+        await p.close()
+        assert name in p.homes
+        assert p.homes[name].cleanup_pending is False
+        assert name in d.running and d.rms(name) == 0 and d.runs() == 1
+    asyncio.run(go())
+

@@ -468,7 +468,7 @@ def test_local_docker_host_override_is_accepted_without_context_inspect(tmp_path
 @pytest.mark.parametrize(
     "context_name,endpoint,fail_context",
     [
-        ("default\\nremote", "unix:///var/run/docker.sock", False),
+        ("default\nremote", "unix:///var/run/docker.sock", False),
         ("default", "not-an-endpoint", False),
         ("default", "unix://relative/path", False),
         ("default", "tcp://127.0.0.1:2376", False),

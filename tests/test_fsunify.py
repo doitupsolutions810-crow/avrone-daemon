@@ -342,6 +342,7 @@ def test_python_docker_paths(env, monkeypatch, isolate):
     monkeypatch.setenv("AVRONE_AGENT_CONTAINER", "off")  # exercise legacy shared/per-command paths
     monkeypatch.setenv("AVRONE_AGENT_DOCKER_ISOLATE", isolate)
     r = DockerRunner(env.s)
+    r.userns_mode = "rootful"
     calls = []
 
     async def fake_exec(argv, cmd, timeout, cwd=None, env_=None, **kw):

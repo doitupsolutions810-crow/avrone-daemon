@@ -360,6 +360,7 @@ def test_settings_default_direct_agent_egress_off(monkeypatch):
         ('["name=seccomp,profile=builtin","name=cgroupns"]', "rootful"),
         ('["name=rootless","name=seccomp"]', "rootless"),
         ('["name=userns","name=seccomp"]', "remapped"),
+        ('["name=rootless","name=userns"]', "unknown"),
         ("not-json", "unknown"),
         ('{"not":"a list"}', "unknown"),
         ("[]", "unknown"),
@@ -1178,4 +1179,44 @@ def test_close_preserves_home_while_command_is_active(ws):
         assert name in d.running and d.rms(name) == 0
         p.end(name)
     asyncio.run(go())
+
+def test_parse_inspect_contract_rejects_duplicate_home_environment(tmp_path):
+    private = tmp_path / "alpha"
+    private.mkdir()
+    owner = private.stat()
+    record = {
+        "State": {"Running": True},
+        "Config": {
+            "Image": "python:3.12-slim", "User": f"{owner.st_uid}:{owner.st_gid}",
+            "WorkingDir": "/agent", "Entrypoint": ["sleep"], "Cmd": ["infinity"],
+            "Labels": {"avrone.agent-home": "1", "avrone.agent": "alpha"},
+            "Env": [
+                "AVRONE_AGENT_DIR=/workspace",
+                "AVRONE_AGENT_DIR=/agent",
+                "HOME=/agent",
+            ],
+        },
+        "HostConfig": {
+            "Memory": C.mem_mb() * 1024 * 1024,
+            "MemorySwap": 0,
+            "OomKillDisable": False,
+            "OomScoreAdj": 0,
+            "MemorySwappiness": -1,
+            "AutoRemove": False,
+            "NanoCpus": int(C.cpus() * 1_000_000_000),
+            "PidsLimit": C.PIDS_LIMIT,
+            "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
+            "Privileged": False, "NetworkMode": "none", "PidMode": "", "IpcMode": "private",
+            "UTSMode": "", "CgroupnsMode": "private", "Devices": [],
+            "DeviceRequests": [], "PortBindings": {}, "RestartPolicy": {"Name": "no"},
+        },
+        "Mounts": [{
+            "Type": "bind", "Source": str(private), "Destination": "/agent",
+            "RW": True, "Propagation": "rprivate",
+        }],
+    }
+    running, source, user, safe = C.parse_inspect_contract(
+        json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=False
+    )
+    assert running is True and source == str(private) and safe is False
 

@@ -319,7 +319,7 @@ def inspect_container_missing(res: Any) -> bool:
     code = getattr(res, "exit_code", 0)
     err = _text(getattr(res, "stderr", ""))
     return code in (1, 125) and bool(
-        re.search(r"\\bNo such (?:object|container)\\b", err, re.IGNORECASE)
+        re.search(r"\bNo such (?:object|container)\b", err, re.IGNORECASE)
     )
 
 

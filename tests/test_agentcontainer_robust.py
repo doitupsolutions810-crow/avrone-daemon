@@ -443,3 +443,28 @@ def test_owner_change_never_reaps_a_busy_agent_home(ws, monkeypatch):
         assert d.runs() == 2 and d.rms(name) == 2
     asyncio.run(go())
 
+def test_pool_rejects_symlinked_agent_home_before_resolution(ws):
+    async def go():
+        d, t = Docker(), [0.0]
+        real = ws / "a"
+        alias = ws / "a-alias"
+        alias.symlink_to(real, target_is_directory=True)
+        with pytest.raises(agentfs.AgentFSError, match="agent home and its immediate parent"):
+            await pool(d, t).ensure(alias)
+        assert d.calls == []
+    asyncio.run(go())
+
+
+def test_pool_rejects_symlinked_agents_parent_before_resolution(tmp_path):
+    async def go():
+        real_root = tmp_path / "agents"
+        real_home = real_root / "alpha"
+        real_home.mkdir(parents=True)
+        alias_root = tmp_path / "agents-alias"
+        alias_root.symlink_to(real_root, target_is_directory=True)
+        d, t = Docker(), [0.0]
+        with pytest.raises(agentfs.AgentFSError, match="agent home and its immediate parent"):
+            await pool(d, t).ensure(alias_root / "alpha")
+        assert d.calls == []
+    asyncio.run(go())
+

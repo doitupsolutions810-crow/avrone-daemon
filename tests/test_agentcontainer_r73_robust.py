@@ -107,7 +107,7 @@ class FakeExec:
 def _ensure(tmp_path, res):
     d = tmp_path / "agents" / "a"
     d.mkdir(parents=True)
-    pool = ac.AgentContainerPool(FakeExec(res), "alpine:3", False, node="n")
+    pool = ac.AgentContainerPool(FakeExec(res), "alpine:3", False, node="n", userns_mode="rootful")
     return asyncio.run(pool.ensure(d))
 
 
@@ -147,9 +147,9 @@ def test_live_home_with_separator_in_path_not_foreign(tmp_path):
 
     async def ex(argv, timeout):
         if argv[:2] == ["docker", "inspect"]:
-            return NS(exit_code=0, stdout=f"true|{d.resolve()}\n".encode(), stderr=b"")
+            return NS(exit_code=0, stdout=f"true|{d.stat().st_uid}:{d.stat().st_gid}|{d.resolve()}\n".encode(), stderr=b"")
         raise AssertionError(f"unexpected {argv}")
 
-    pool = ac.AgentContainerPool(ex, "alpine:3", False, node="n")
+    pool = ac.AgentContainerPool(ex, "alpine:3", False, node="n", userns_mode="rootful")
     assert asyncio.run(pool.ensure(d)) == "avrone-agent-n-a"
     assert pool.created == 0

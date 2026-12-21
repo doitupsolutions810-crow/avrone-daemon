@@ -46,22 +46,60 @@ def _run_argv(*args, **kwargs):
 
 
 class FakeDocker:
-    """Records argv; answers `docker inspect` with a configurable running state."""
+    """Records argv and emits complete Docker inspect records for existing homes."""
 
     def __init__(self, running: set[str] | None = None, fail_run: bool = False):
         self.calls: list[list[str]] = []
         self.running = running or set()
         self.mounts: dict[str, str] = {}
         self.users: dict[str, str] = {}
+        self.images: dict[str, str] = {}
+        self.labels: dict[str, dict[str, str]] = {}
+        self.envs: dict[str, list[str]] = {}
+        self.networks: dict[str, str] = {}
         self.fail_run = fail_run
+
+    def inspect_record(self, name):
+        return {
+            "State": {"Running": True},
+            "Config": {
+                "Image": self.images.get(name, "img"),
+                "User": self.users.get(name, ""),
+                "WorkingDir": "/agent",
+                "Labels": self.labels.get(name, {
+                    "avrone.agent-home": "1",
+                    "avrone.agent": name.rsplit("-", 1)[-1],
+                }),
+                "Env": self.envs.get(name, ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"]),
+            },
+            "HostConfig": {
+                "SecurityOpt": ["no-new-privileges"],
+                "CapDrop": ["ALL"],
+                "CapAdd": [],
+                "Privileged": False,
+                "NetworkMode": self.networks.get(name, "none"),
+                "PidMode": "",
+                "IpcMode": "private",
+                "UTSMode": "",
+                "CgroupnsMode": "private",
+                "Devices": [],
+                "DeviceRequests": [],
+                "PortBindings": {},
+                "RestartPolicy": {"Name": "no"},
+            },
+            "Mounts": (
+                [{"Type": "bind", "Source": self.mounts[name], "Destination": "/agent", "RW": True}]
+                if self.mounts.get(name) else []
+            ),
+        }
 
     async def __call__(self, argv, timeout):
         self.calls.append(argv)
         if argv[1] == "inspect":
             name = argv[-1]
-            ok = name in self.running
-            out = f"true|{self.users.get(name, '')}|{self.mounts.get(name, '')}\n" if ok else ""
-            return CommandResult(" ".join(argv), 0 if ok else 1, out, "" if ok else "no such")
+            if name not in self.running:
+                return CommandResult(" ".join(argv), 1, "", "no such")
+            return CommandResult(" ".join(argv), 0, json.dumps(self.inspect_record(name)), "")
         if argv[1] == "run":
             if self.fail_run:
                 return CommandResult("", 125, "", "image missing")
@@ -70,10 +108,28 @@ class FakeDocker:
             self.users[name] = argv[argv.index("--user") + 1] if "--user" in argv else ""
             mount = argv[argv.index("-v") + 1] if "-v" in argv else ""
             self.mounts[name] = mount.rsplit(":/agent", 1)[0] if mount.endswith(":/agent") else ""
+            self.images[name] = argv[-3]
+            self.labels[name] = {
+                item.split("=", 1)[0]: item.split("=", 1)[1]
+                for idx, item in enumerate(argv)
+                if idx > 0 and argv[idx - 1] == "--label"
+            }
+            self.envs[name] = [
+                argv[idx + 1] for idx, item in enumerate(argv[:-1]) if item == "-e"
+            ]
+            self.networks[name] = (
+                "none" if "--network" in argv and argv[argv.index("--network") + 1] == "none"
+                else "bridge"
+            )
         if argv[1] == "rm":
-            self.running.discard(argv[-1])
-            self.mounts.pop(argv[-1], None)
-            self.users.pop(argv[-1], None)
+            name = argv[-1]
+            self.running.discard(name)
+            self.mounts.pop(name, None)
+            self.users.pop(name, None)
+            self.images.pop(name, None)
+            self.labels.pop(name, None)
+            self.envs.pop(name, None)
+            self.networks.pop(name, None)
         return CommandResult(" ".join(argv), 0, "", "")
 
     def verbs(self):
@@ -161,6 +217,10 @@ def test_pool_adopts_running_leftover(tmp_path):
     owner = directory.stat()
     fake.mounts[name] = str(directory.resolve())
     fake.users[name] = f"{owner.st_uid}:{owner.st_gid}"
+    fake.images[name] = "img"
+    fake.labels[name] = {"avrone.agent-home": "1", "avrone.agent": "builder"}
+    fake.envs[name] = ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"]
+    fake.networks[name] = "none"
     pool = _pool(fake, "img", False, node="edge", clock=lambda: 0.0)
     run(pool.ensure(directory))
     assert fake.verbs() == ["inspect"] and pool.created == 0

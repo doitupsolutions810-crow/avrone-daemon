@@ -37,12 +37,12 @@ def _settings(tmp_path, **kw):
 
 def _pool(exec_fn, image, allow_network, **kwargs):
     kwargs.setdefault("userns_mode", "rootful")  # tests here simulate a probed rootful daemon
-    return _pool(exec_fn, image, allow_network, **kwargs)
+    return ac.AgentContainerPool(exec_fn, image, allow_network, **kwargs)
 
 
 def _run_argv(*args, **kwargs):
     kwargs.setdefault("userns_mode", "rootful")
-    return _run_argv(*args, **kwargs)
+    return ac.persistent_run_argv(*args, **kwargs)
 
 
 class FakeDocker:

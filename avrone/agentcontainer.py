@@ -742,6 +742,10 @@ class AgentContainerPool:
             ]
             for home in stale:
                 status = await self._home_cleanup_status(home)
+                # begin() is synchronous and does not acquire the pool lock. Re-check it after
+                # the inspect await so a command that started during inspection cannot be killed.
+                if home.active > 0:
+                    continue
                 if status == "verified":
                     try:
                         result = await self._exec(rm_argv(home.name), 30)

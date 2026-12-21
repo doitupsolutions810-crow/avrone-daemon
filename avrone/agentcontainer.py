@@ -464,7 +464,9 @@ def parse_inspect_contract(
         and not cap_add
         and host.get("Privileged") is False
         and no_privilege_escalation
-        and network_mode == ("bridge" if allow_network else "none")
+        and (
+            network_mode in {"bridge", "default"} if allow_network else network_mode == "none"
+        )
         and isolated_namespaces
         and no_devices
         and restart_name in ("", "no")

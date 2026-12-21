@@ -792,7 +792,12 @@ class AgentContainerPool:
             for home in homes:
                 if self.homes.get(home.name) is not home:
                     continue
+                # Never stop a persistent home that still has an active command. Setting the
+                # fence before checking prevents a new begin() from racing the decision.
                 home.cleanup_pending = True
+                if home.active > 0:
+                    home.cleanup_pending = False
+                    continue
                 status = await self._home_cleanup_status(home)
                 if status == "verified":
                     try:

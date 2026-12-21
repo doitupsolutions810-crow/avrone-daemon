@@ -447,6 +447,7 @@ class DockerRunner(Runner):
                 return CommandResult(cmd, -1, "", "refused: build path is not a confined evolve worktree")
             mount = agentfs.bind_args(real, str(real))
             image = agentcontainer.check_image(self.s.docker_image)
+            user_args = agentcontainer.mount_user_args(real, self.userns_mode)
         except (OSError, RuntimeError, ValueError, agentfs.AgentFSError) as exc:
             return CommandResult(cmd, -1, "", f"refused: invalid build worktree ({type(exc).__name__})")
         t = _norm_timeout(timeout, self.s.command_timeout)
@@ -454,7 +455,7 @@ class DockerRunner(Runner):
         argv = [
             "docker", "run", "--rm", "--name", name,
             *agentcontainer.hardening_args(getattr(self.s, "agent_allow_network", False)),
-            *agentcontainer.mount_user_args(real, self.userns_mode),
+            *user_args,
             "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m",
             *mount, "-w", str(real), "-e", "HOME=/tmp",
             "-e", f"AVRONE_AGENT_DIR={real}", image,

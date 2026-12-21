@@ -273,8 +273,9 @@ def persistent_run_argv(name: str, host_dir: Path, image: str, allow_network: bo
     return ["docker", "run", "-d", "--name", name, *labels,
             *hardening_args(allow_network, mem, cpu),
             *mount_user_args(host_dir, userns_mode), *agentfs.agent_volume_args(host_dir),
+            "--entrypoint", "sleep",
             "-w", mnt, "-e", f"AVRONE_AGENT_DIR={mnt}", "-e", f"HOME={mnt}",
-            image, "sleep", "infinity"]
+            image, "infinity"]
 
 
 # In-container launcher. `docker exec`/`docker run` clients that we kill on a timeout do NOT kill
@@ -467,6 +468,8 @@ def parse_inspect_contract(
         mount_ok
         and config.get("Image") == image
         and config.get("WorkingDir") == agentfs.CONTAINER_AGENT_MOUNT
+        and config.get("Entrypoint") == ["sleep"]
+        and config.get("Cmd") == ["infinity"]
         and labels.get("avrone.agent-home") == "1"
         and labels.get("avrone.agent") == agentfs.sanitize_agent_id(agent_id)
         and last_env_value("AVRONE_AGENT_DIR") == agentfs.CONTAINER_AGENT_MOUNT

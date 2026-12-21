@@ -542,6 +542,11 @@ def test_pool_rejects_symlinked_agents_parent_before_resolution(tmp_path):
         "missing_cap_drop",
         "extra_capability",
         "privileged",
+        "no_new_privileges_false",
+        "seccomp_unconfined",
+        "apparmor_unconfined",
+        "apparmor_profile_unconfined",
+        "custom_runtime",
         "host_network",
         "host_pid",
         "host_ipc",
@@ -579,6 +584,16 @@ def test_pool_never_adopts_running_container_with_weakened_profile(ws, mutation)
             record["HostConfig"]["CapAdd"] = ["SYS_ADMIN"]
         elif mutation == "privileged":
             record["HostConfig"]["Privileged"] = True
+        elif mutation == "no_new_privileges_false":
+            record["HostConfig"]["SecurityOpt"] = ["no-new-privileges:false"]
+        elif mutation == "seccomp_unconfined":
+            record["HostConfig"]["SecurityOpt"] = ["no-new-privileges", "seccomp=unconfined"]
+        elif mutation == "apparmor_unconfined":
+            record["HostConfig"]["SecurityOpt"] = ["no-new-privileges", "apparmor=unconfined"]
+        elif mutation == "apparmor_profile_unconfined":
+            record["HostConfig"]["AppArmorProfile"] = "unconfined"
+        elif mutation == "custom_runtime":
+            record["HostConfig"]["Runtime"] = "nvidia"
         elif mutation == "host_network":
             record["HostConfig"]["NetworkMode"] = "host"
         elif mutation == "host_pid":

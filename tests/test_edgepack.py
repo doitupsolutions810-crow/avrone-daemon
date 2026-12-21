@@ -113,7 +113,7 @@ class FakeDocker:
             self.users[name] = argv[argv.index("--user") + 1] if "--user" in argv else ""
             mount = argv[argv.index("-v") + 1] if "-v" in argv else ""
             self.mounts[name] = mount.rsplit(":/agent", 1)[0] if mount.endswith(":/agent") else ""
-            self.images[name] = argv[-3]
+            self.images[name] = argv[-2]
             self.labels[name] = {
                 item.split("=", 1)[0]: item.split("=", 1)[1]
                 for idx, item in enumerate(argv)

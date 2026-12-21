@@ -1165,3 +1165,17 @@ def test_close_preserves_home_when_inspect_is_unavailable(ws):
         assert name in d.running and d.rms(name) == 0 and d.runs() == 1
     asyncio.run(go())
 
+def test_close_preserves_home_while_command_is_active(ws):
+    async def go():
+        d, t = Docker(), [0.0]
+        p = pool(d, t)
+        name = await p.ensure(ws / "a")
+        p.begin(name)
+        await p.close()
+        assert name in p.homes
+        assert p.homes[name].active == 1
+        assert p.homes[name].cleanup_pending is False
+        assert name in d.running and d.rms(name) == 0
+        p.end(name)
+    asyncio.run(go())
+

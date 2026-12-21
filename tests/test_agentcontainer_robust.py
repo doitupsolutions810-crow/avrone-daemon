@@ -750,14 +750,26 @@ def test_parse_docker_context_endpoint_accepts_json_and_bytes():
 
 def test_docker_context_probe_respects_environment_precedence():
     fmt = C.DOCKER_CONTEXT_FORMAT
-    assert C.docker_context_inspect_argv({}) == [
-        "docker", "context", "inspect", "--format", fmt
-    ]
-    assert C.docker_context_inspect_argv({"DOCKER_HOST": "tcp://remote:2376"}) is None
-    assert C.docker_context_inspect_argv({
+    assert C.docker_context_probe_argv({}) == ["docker", "context", "show"]
+    assert C.docker_context_probe_argv({"DOCKER_HOST": "tcp://remote:2376"}) is None
+    assert C.docker_context_probe_argv({
         "DOCKER_CONTEXT": "local-dev", "DOCKER_HOST": "ssh://ignored@example.com"
     }) == ["docker", "context", "inspect", "local-dev", "--format", fmt]
-    assert C.docker_context_inspect_argv({"DOCKER_HOST": "   "}) == [
-        "docker", "context", "inspect", "--format", fmt
+    assert C.docker_context_probe_argv({"DOCKER_HOST": "   "}) == ["docker", "context", "show"]
+    assert C.docker_context_inspect_argv("default") == [
+        "docker", "context", "inspect", "default", "--format", fmt
     ]
+
+
+@pytest.mark.parametrize("raw,want", [
+    ("default", "default"),
+    (" local-dev\\n", "local-dev"),
+    (b"local-dev\\n", "local-dev"),
+    ("", ""),
+    ("default\\nremote", ""),
+    ("bad\\x00context", ""),
+    ("x" * 129, ""),
+])
+def test_parse_docker_context_name_is_bounded_and_unambiguous(raw, want):
+    assert C.parse_docker_context_name(raw) == want
 

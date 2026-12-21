@@ -23,6 +23,8 @@ class FakeDocker:
 
     async def __call__(self, argv, cmd, timeout, *a, **k):
         op = argv[1]
+        if op == "context":
+            return CommandResult(cmd, 0, '"unix:///var/run/docker.sock"', "")
         if op == "info":
             return CommandResult(cmd, 0, '["name=seccomp,profile=builtin"]', "")
         if op == "run":

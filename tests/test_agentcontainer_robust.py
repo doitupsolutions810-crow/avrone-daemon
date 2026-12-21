@@ -706,3 +706,11 @@ def test_parse_inspect_contract_rejects_legacy_and_malformed_records(payload):
     assert safe is False
     assert source == ""
 
+def test_parse_inspect_contract_bounds_large_and_deep_json():
+    oversized = " " * (C.MAX_DOCKER_INSPECT_CHARS + 1)
+    nested = "[" * 3000 + "]" * 3000
+    for payload in (oversized, oversized.encode(), nested):
+        assert C.parse_inspect_contract(
+            payload, image="python:3.12-slim", agent_id="alpha", allow_network=False
+        ) == (False, "", "", False)
+

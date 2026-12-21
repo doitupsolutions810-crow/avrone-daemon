@@ -547,6 +547,10 @@ def test_pool_rejects_symlinked_agents_parent_before_resolution(tmp_path):
         "host_ipc",
         "device_request",
         "published_port",
+        "publish_all_ports",
+        "host_cgroupns",
+        "host_userns",
+        "shared_network_namespace",
         "wrong_image",
         "wrong_agent_label",
         "wrong_home_env",
@@ -585,6 +589,14 @@ def test_pool_never_adopts_running_container_with_weakened_profile(ws, mutation)
             record["HostConfig"]["DeviceRequests"] = [{"Driver": "nvidia"}]
         elif mutation == "published_port":
             record["HostConfig"]["PortBindings"] = {"22/tcp": [{"HostPort": "22"}]}
+        elif mutation == "publish_all_ports":
+            record["HostConfig"]["PublishAllPorts"] = True
+        elif mutation == "host_cgroupns":
+            record["HostConfig"]["CgroupnsMode"] = "host"
+        elif mutation == "host_userns":
+            record["HostConfig"]["UsernsMode"] = "host"
+        elif mutation == "shared_network_namespace":
+            record["HostConfig"]["NetworkMode"] = "container:other"
         elif mutation == "wrong_image":
             record["Config"]["Image"] = "alpine:latest"
         elif mutation == "wrong_agent_label":
@@ -637,4 +649,45 @@ def test_parse_inspect_contract_rejects_extra_mount_and_privileged_state(tmp_pat
         json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=False
     )
     assert running is True and src == str(private) and safe is False
+
+def test_parse_inspect_contract_requires_bridge_when_agent_network_is_enabled(tmp_path):
+    private = tmp_path / "alpha"
+    private.mkdir()
+    owner = private.stat()
+    record = {
+        "State": {"Running": True},
+        "Config": {
+            "Image": "python:3.12-slim", "User": f"{owner.st_uid}:{owner.st_gid}",
+            "WorkingDir": "/agent",
+            "Labels": {"avrone.agent-home": "1", "avrone.agent": "alpha"},
+            "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
+        },
+        "HostConfig": {
+            "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
+            "Privileged": False, "NetworkMode": "bridge", "PidMode": "", "IpcMode": "private",
+            "UTSMode": "", "CgroupnsMode": "private", "Devices": [],
+            "DeviceRequests": [], "PortBindings": {}, "RestartPolicy": {"Name": "no"},
+        },
+        "Mounts": [{
+            "Type": "bind", "Source": str(private), "Destination": "/agent", "RW": True,
+        }],
+    }
+    result = C.parse_inspect_contract(
+        json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=True
+    )
+    assert result == (True, str(private), f"{owner.st_uid}:{owner.st_gid}", True)
+    record["HostConfig"]["NetworkMode"] = "host"
+    result = C.parse_inspect_contract(
+        json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=True
+    )
+    assert result[0] is True and result[3] is False
+
+
+@pytest.mark.parametrize("payload", ["", "true", "[]", "null", "{broken"])
+def test_parse_inspect_contract_rejects_legacy_and_malformed_records(payload):
+    running, source, user, safe = C.parse_inspect_contract(
+        payload, image="python:3.12-slim", agent_id="alpha", allow_network=False
+    )
+    assert safe is False
+    assert source == ""
 

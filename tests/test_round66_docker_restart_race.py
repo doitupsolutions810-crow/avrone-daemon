@@ -52,7 +52,9 @@ class FakeDocker:
         raise AssertionError(argv)
 
 
-def _runner(tmp_path):
+def _runner(tmp_path, monkeypatch):
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
     s = SimpleNamespace(workspace=tmp_path / "ws", docker_image="img", allow_network=False, command_timeout=30)
     r = DockerRunner(s)
     fake = FakeDocker()
@@ -61,7 +63,7 @@ def _runner(tmp_path):
 
 
 def test_concurrent_commands_restart_the_dead_container_once(tmp_path):
-    r, fake = _runner(tmp_path)
+    r, fake = _runner(tmp_path, monkeypatch)
 
     async def go():
         await r.start()
@@ -74,7 +76,7 @@ def test_concurrent_commands_restart_the_dead_container_once(tmp_path):
 
 
 def test_second_death_after_restart_is_restarted_again(tmp_path):
-    r, fake = _runner(tmp_path)
+    r, fake = _runner(tmp_path, monkeypatch)
 
     async def go():
         await r.start()
@@ -88,7 +90,7 @@ def test_second_death_after_restart_is_restarted_again(tmp_path):
 
 
 def test_failed_restart_is_reported_and_retried_by_the_next_command(tmp_path):
-    r, fake = _runner(tmp_path)
+    r, fake = _runner(tmp_path, monkeypatch)
     real = fake.__call__
     fail = {"on": True}
 

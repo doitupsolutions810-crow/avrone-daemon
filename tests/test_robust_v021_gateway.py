@@ -21,7 +21,6 @@ signed privileged requests (no fleet.privileged.accept, every one refused privil
 """
 import asyncio
 import json
-import json
 import sys
 import threading
 from types import SimpleNamespace

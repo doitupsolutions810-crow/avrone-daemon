@@ -484,7 +484,7 @@ def test_cached_home_is_recreated_when_private_directory_owner_changes(ws, monke
         assert await p.ensure(ws / "a") == name
         assert d.users[name] == "102:202" and p.homes[name].user == "102:202"
         assert d.runs() == 2
-        assert d.rms(name) == 2  # initial absent-container cleanup plus identity-change cleanup
+        assert d.rms(name) == 1  # only the verified old-owner container is removed
     asyncio.run(go())
 
 def test_mount_user_args_rootless_refuses_directory_owned_by_another_uid(tmp_path, monkeypatch):
@@ -508,12 +508,12 @@ def test_owner_change_never_reaps_a_busy_agent_home(ws, monkeypatch):
             await p.ensure(ws / "a")
         assert p.homes[name].active == 1
         assert d.users[name] == "101:201"
-        assert d.runs() == 1 and d.rms(name) == 1
+        assert d.runs() == 1 and d.rms(name) == 0
         p.end(name)
         assert await p.ensure(ws / "a") == name
         assert p.homes[name].user == "102:202"
         assert d.users[name] == "102:202"
-        assert d.runs() == 2 and d.rms(name) == 2
+        assert d.runs() == 2 and d.rms(name) == 1
     asyncio.run(go())
 
 def test_pool_rejects_symlinked_agent_home_before_resolution(ws):
@@ -880,4 +880,67 @@ def test_parse_inspect_contract_uses_current_configured_resource_values(tmp_path
         json.dumps(record), image="python:3.12-slim", agent_id="alpha", allow_network=False
     )
     assert changed[0] is True and changed[3] is False
+
+def test_cached_home_revalidates_live_profile_before_reuse(ws):
+    async def go():
+        d, t = Docker(), [0.0]
+        p = pool(d, t)
+        name = await p.ensure(ws / "a")
+        assert await p.ensure(ws / "a") == name
+        assert sum(call[1] == "inspect" for call in d.calls) == 2
+        assert d.runs() == 1 and d.rms(name) == 0
+    asyncio.run(go())
+
+
+def test_cached_home_refuses_external_same_name_profile_replacement(ws):
+    async def go():
+        d, t = Docker(), [0.0]
+        p = pool(d, t)
+        name = await p.ensure(ws / "a")
+        tampered = d.inspect_record(name)
+        tampered["HostConfig"]["Privileged"] = True
+        d.inspect_overrides[name] = tampered
+        with pytest.raises(C.ForeignContainer, match="unverified mounts or security settings"):
+            await p.ensure(ws / "a")
+        assert name in p.homes
+        assert d.runs() == 1 and d.rms(name) == 0
+        assert [call[1] for call in d.calls].count("inspect") == 2
+    asyncio.run(go())
+
+
+def test_cached_missing_container_is_recreated_only_after_explicit_not_found(ws):
+    async def go():
+        d, t = Docker(), [0.0]
+        p = pool(d, t)
+        name = await p.ensure(ws / "a")
+        d.running.pop(name, None)
+        d.users.pop(name, None)
+        d.images.pop(name, None)
+        d.labels.pop(name, None)
+        d.envs.pop(name, None)
+        d.networks.pop(name, None)
+        assert await p.ensure(ws / "a") == name
+        assert d.runs() == 2 and d.rms(name) == 0
+        assert [call[1] for call in d.calls].count("inspect") == 2
+    asyncio.run(go())
+
+
+def test_uninspectable_cached_home_fails_closed_without_rm_or_recreate(ws):
+    async def go():
+        d, t = Docker(), [0.0]
+        p = pool(d, t)
+        name = await p.ensure(ws / "a")
+        original = d.__call__
+
+        async def fail_inspect(argv, timeout):
+            if argv[1] == "inspect":
+                d.calls.append(list(argv))
+                return R(1, "", "permission denied")
+            return await original(argv, timeout)
+
+        d.__call__ = fail_inspect
+        with pytest.raises(RuntimeError, match="refusing to recreate an uninspectable home"):
+            await p.ensure(ws / "a")
+        assert d.runs() == 1 and d.rms(name) == 0
+    asyncio.run(go())
 

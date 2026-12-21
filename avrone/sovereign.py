@@ -363,6 +363,25 @@ class DockerRunner(Runner):
         return self.agent_pool
 
     async def start(self) -> None:
+        # Private bind mounts are meaningful only when the daemon runs on this host. A remote
+        # Docker context would interpret workspace paths and numeric UIDs on another machine.
+        context_argv = agentcontainer.docker_context_inspect_argv()
+        if context_argv is None:
+            endpoint = os.environ.get("DOCKER_HOST", "").strip()
+        else:
+            context = await self._exec(
+                context_argv, "docker context endpoint", 30,
+            )
+            endpoint = (
+                agentcontainer.parse_docker_context_endpoint(context.stdout)
+                if getattr(context, "exit_code", 1) == 0 else ""
+            )
+        if not agentcontainer.docker_endpoint_is_local(endpoint):
+            self.userns_mode = "unknown"
+            raise RuntimeError(
+                "Could not start Docker sandbox: a verified local Docker endpoint is required "
+                "for private host bind mounts; remote or unknown Docker endpoints are refused"
+            )
         # Bind-mount permissions depend on Docker's UID map. Probe before creating any agent
         # containers; unknown/remapped modes are denied by mount_user_args instead of widening
         # host directory permissions or restoring DAC-bypass capabilities.

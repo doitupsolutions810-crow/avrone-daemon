@@ -21,7 +21,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
-import json
 import pytest
 
 from avrone import agentcontainer as ac

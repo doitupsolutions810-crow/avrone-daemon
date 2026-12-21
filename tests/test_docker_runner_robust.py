@@ -432,3 +432,26 @@ def test_explicit_docker_context_overrides_remote_docker_host(tmp_path, fake, mo
     assert log[1].startswith("info --format ")
     assert runner.userns_mode == "rootful"
 
+
+def test_remote_docker_context_is_refused_before_info_or_container_creation(tmp_path, fake, monkeypatch):
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.setenv("DOCKER_CONTEXT", "remote-builder")
+    monkeypatch.setenv("FAKE_DOCKER_CONTEXT_ENDPOINT", "ssh://builder@example.com")
+    runner = DockerRunner(_settings(tmp_path))
+    with pytest.raises(RuntimeError, match="verified local Docker endpoint"):
+        run(runner.start())
+    log = fake.log()
+    assert len(log) == 1 and log[0].startswith("context inspect remote-builder --format ")
+    assert not runner.workspace.exists()
+
+
+def test_local_docker_host_override_is_accepted_without_context_inspect(tmp_path, fake, monkeypatch):
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setenv("DOCKER_HOST", "unix:///run/user/1000/docker.sock")
+    runner = DockerRunner(_settings(tmp_path))
+    run(runner.start())
+    log = fake.log()
+    assert log[0].startswith("info --format ")
+    assert not any(line.startswith("context inspect") for line in log)
+    assert runner.userns_mode == "rootful"
+

@@ -549,6 +549,12 @@ def test_pool_rejects_symlinked_agents_parent_before_resolution(tmp_path):
         "missing_mount_propagation",
         "missing_cap_drop",
         "extra_capability",
+        "malformed_security_options",
+        "malformed_cap_drop",
+        "extra_cap_drop",
+        "malformed_cap_add",
+        "malformed_devices",
+        "malformed_ports",
         "privileged",
         "no_new_privileges_false",
         "seccomp_unconfined",
@@ -608,6 +614,18 @@ def test_pool_never_adopts_running_container_with_weakened_profile(ws, mutation)
             record["HostConfig"]["CapDrop"] = []
         elif mutation == "extra_capability":
             record["HostConfig"]["CapAdd"] = ["SYS_ADMIN"]
+        elif mutation == "malformed_security_options":
+            record["HostConfig"]["SecurityOpt"] = ["no-new-privileges", 5]
+        elif mutation == "malformed_cap_drop":
+            record["HostConfig"]["CapDrop"] = ["ALL", 5]
+        elif mutation == "extra_cap_drop":
+            record["HostConfig"]["CapDrop"] = ["ALL", "NET_ADMIN"]
+        elif mutation == "malformed_cap_add":
+            record["HostConfig"]["CapAdd"] = "none"
+        elif mutation == "malformed_devices":
+            record["HostConfig"]["Devices"] = "none"
+        elif mutation == "malformed_ports":
+            record["HostConfig"]["PortBindings"] = []
         elif mutation == "privileged":
             record["HostConfig"]["Privileged"] = True
         elif mutation == "no_new_privileges_false":

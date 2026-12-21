@@ -308,16 +308,19 @@ def parse_inspect_contract(
         mounts = []
     user = config.get("User") if isinstance(config.get("User"), str) else ""
     source = ""
+    agent_mounts = [
+        item for item in mounts
+        if isinstance(item, dict) and item.get("Destination") == agentfs.CONTAINER_AGENT_MOUNT
+    ]
+    if (len(agent_mounts) == 1 and agent_mounts[0].get("Type") == "bind"
+            and isinstance(agent_mounts[0].get("Source"), str)):
+        source = agent_mounts[0]["Source"]
     mount_ok = (
         len(mounts) == 1
-        and isinstance(mounts[0], dict)
-        and mounts[0].get("Type") == "bind"
-        and mounts[0].get("Destination") == agentfs.CONTAINER_AGENT_MOUNT
-        and mounts[0].get("RW") is True
-        and isinstance(mounts[0].get("Source"), str)
+        and len(agent_mounts) == 1
+        and agent_mounts[0].get("Type") == "bind"
+        and agent_mounts[0].get("RW") is True
     )
-    if mount_ok:
-        source = mounts[0]["Source"]
 
     labels = config.get("Labels")
     labels = labels if isinstance(labels, dict) else {}
@@ -337,10 +340,14 @@ def parse_inspect_contract(
     restart_name = restart.get("Name", "") if isinstance(restart, dict) else None
     network_mode = str(host.get("NetworkMode", "") or "").lower()
     isolated_namespaces = all(
-        str(host.get(key, "") or "").lower() != "host"
+        str(host.get(key, "") or "").lower() in ("", "private")
         for key in ("PidMode", "IpcMode", "UTSMode", "CgroupnsMode")
     )
-    no_devices = not devices and not device_requests and not ports
+    no_devices = (
+        not devices and not device_requests and not ports
+        and not host.get("PublishAllPorts") and not host.get("VolumesFrom")
+        and str(host.get("UsernsMode", "") or "").lower() != "host"
+    )
 
     def last_env_value(name: str) -> str | None:
         values = [item.partition("=")[2] for item in env if item.startswith(name + "=")]
@@ -363,8 +370,7 @@ def parse_inspect_contract(
         and host.get("Privileged") is False
         and any(x == "no-new-privileges" or x.startswith("no-new-privileges:")
                 for x in security_options)
-        and (allow_network or network_mode == "none")
-        and network_mode != "host"
+        and network_mode == ("bridge" if allow_network else "none")
         and isolated_namespaces
         and no_devices
         and restart_name in ("", "no")

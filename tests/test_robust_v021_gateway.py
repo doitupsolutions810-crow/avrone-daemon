@@ -21,6 +21,7 @@ signed privileged requests (no fleet.privileged.accept, every one refused privil
 """
 import asyncio
 import json
+import json
 import sys
 import threading
 from types import SimpleNamespace
@@ -188,25 +189,65 @@ class FakeDocker:
         self.running: set[str] = set()
         self.mounts: dict[str, str] = {}
         self.users: dict[str, str] = {}
+        self.images: dict[str, str] = {}
+        self.labels: dict[str, dict[str, str]] = {}
+        self.envs: dict[str, list[str]] = {}
+
+    def inspect_record(self, name):
+        return {
+            "State": {"Running": True},
+            "Config": {
+                "Image": self.images.get(name, "img"),
+                "User": self.users.get(name, ""),
+                "WorkingDir": "/agent",
+                "Labels": self.labels.get(name, {
+                    "avrone.agent-home": "1",
+                    "avrone.agent": name.rsplit("-", 1)[-1],
+                }),
+                "Env": self.envs.get(name, ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"]),
+            },
+            "HostConfig": {
+                "SecurityOpt": ["no-new-privileges"], "CapDrop": ["ALL"], "CapAdd": [],
+                "Privileged": False, "NetworkMode": "none", "PidMode": "",
+                "IpcMode": "private", "UTSMode": "", "CgroupnsMode": "private",
+                "Devices": [], "DeviceRequests": [], "PortBindings": {},
+                "RestartPolicy": {"Name": "no"},
+            },
+            "Mounts": [{
+                "Type": "bind", "Source": self.mounts[name], "Destination": "/agent", "RW": True,
+            }] if self.mounts.get(name) else [],
+        }
 
     async def __call__(self, argv, timeout):
         await asyncio.sleep(0)
         name = argv[-1]
         if argv[1] == "inspect":
             up = name in self.running
-            out = f"true|{self.users.get(name, '')}|{self.mounts.get(name, '')}" if up else ""
+            out = json.dumps(self.inspect_record(name)) if up else ""
             return SimpleNamespace(exit_code=0 if up else 1, stdout=out, stderr="")
         if argv[1] == "rm":
             await asyncio.sleep(0)
             self.running.discard(name)
             self.mounts.pop(name, None)
             self.users.pop(name, None)
+            self.images.pop(name, None)
+            self.labels.pop(name, None)
+            self.envs.pop(name, None)
         elif argv[1] == "run":
             name = argv[argv.index("--name") + 1]
             self.running.add(name)
             self.users[name] = argv[argv.index("--user") + 1] if "--user" in argv else ""
             volume = argv[argv.index("-v") + 1]
             self.mounts[name] = volume.rsplit(":/agent", 1)[0]
+            self.images[name] = argv[-3]
+            self.labels[name] = {
+                item.split("=", 1)[0]: item.split("=", 1)[1]
+                for idx, item in enumerate(argv)
+                if idx > 0 and argv[idx - 1] == "--label"
+            }
+            self.envs[name] = [
+                argv[idx + 1] for idx, item in enumerate(argv[:-1]) if item == "-e"
+            ]
         return SimpleNamespace(exit_code=0, stdout="", stderr="")
 
 

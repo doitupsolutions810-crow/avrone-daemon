@@ -405,6 +405,7 @@ def parse_inspect_contract(
         and len(agent_mounts) == 1
         and agent_mounts[0].get("Type") == "bind"
         and agent_mounts[0].get("RW") is True
+        and agent_mounts[0].get("Propagation") == "rprivate"
     )
 
     labels = config.get("Labels")
@@ -435,8 +436,8 @@ def parse_inspect_contract(
         and not str(host.get("UsernsMode", "") or "").strip()
     )
     no_privilege_escalation = (
-        any(x in ("no-new-privileges", "no-new-privileges:true") for x in security_options)
-        and "no-new-privileges:false" not in security_options
+        len(security_options) == 1
+        and security_options[0] in ("no-new-privileges", "no-new-privileges:true")
         and not any(
             x in ("seccomp=unconfined", "apparmor=unconfined", "label=disable")
             for x in security_options

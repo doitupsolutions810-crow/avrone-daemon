@@ -773,3 +773,8 @@ def test_docker_context_probe_respects_environment_precedence():
 def test_parse_docker_context_name_is_bounded_and_unambiguous(raw, want):
     assert C.parse_docker_context_name(raw) == want
 
+@pytest.mark.parametrize("bad_context", ["", " " * 129, "bad\\x00context", "bad\\ncontext"])
+def test_docker_context_inspect_argv_refuses_invalid_context_name(bad_context):
+    with pytest.raises(ValueError, match="invalid Docker context name"):
+        C.docker_context_inspect_argv(bad_context)
+

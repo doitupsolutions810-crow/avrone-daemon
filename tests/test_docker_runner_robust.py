@@ -27,7 +27,7 @@ case "$sub" in
     [ "$FAKE_DOCKER_CONTEXT_FAIL" = "1" ] && { echo "context unavailable" >&2; exit 1; }
     case "$1" in
       show) echo "${FAKE_DOCKER_CONTEXT_NAME:-default}";;
-      inspect) printf '"%s"\\n' "${FAKE_DOCKER_CONTEXT_ENDPOINT:-unix:///var/run/docker.sock}";;
+      inspect) printf '"%s"\n' "${FAKE_DOCKER_CONTEXT_ENDPOINT:-unix:///var/run/docker.sock}";;
       *) echo "unexpected context subcommand" >&2; exit 2;;
     esac
     exit 0;;
@@ -490,7 +490,7 @@ def test_unknown_or_unreadable_active_context_fails_closed(
     assert not any(line.startswith("info ") or line.startswith("run ") for line in log)
     assert not runner.workspace.exists()
 
-@pytest.mark.parametrize("bad_context", ["", " " * 129, "remote\\n--host", "bad\\x00context"])
+@pytest.mark.parametrize("bad_context", ["", " " * 129, "remote\n--host", "bad\x00context"])
 def test_invalid_docker_context_environment_fails_before_docker(tmp_path, fake, monkeypatch, bad_context):
     monkeypatch.setenv("DOCKER_CONTEXT", bad_context)
     monkeypatch.setenv("DOCKER_HOST", "unix:///var/run/docker.sock")

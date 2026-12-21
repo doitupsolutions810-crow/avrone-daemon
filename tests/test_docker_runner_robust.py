@@ -24,6 +24,7 @@ S=$FAKE_DOCKER_STATE; echo "$*" >> "$S/log"
 sub=$1; shift
 case "$sub" in
   context)
+    [ "$FAKE_DOCKER_CONTEXT_FAIL" = "1" ] && { echo "context unavailable" >&2; exit 1; }
     case "$1" in
       show) echo "${FAKE_DOCKER_CONTEXT_NAME:-default}";;
       inspect) printf '"%s"\\n' "${FAKE_DOCKER_CONTEXT_ENDPOINT:-unix:///var/run/docker.sock}";;
@@ -97,6 +98,7 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
     monkeypatch.delenv("FAKE_DOCKER_CONTEXT_ENDPOINT", raising=False)
     monkeypatch.delenv("FAKE_DOCKER_CONTEXT_NAME", raising=False)
+    monkeypatch.delenv("FAKE_DOCKER_CONTEXT_FAIL", raising=False)
     monkeypatch.setenv("AVRONE_NODE_ID", "n1")
     return SimpleNamespace(state=state, log=lambda: (state / "log").read_text().splitlines()
                            if (state / "log").exists() else [])
@@ -462,4 +464,29 @@ def test_local_docker_host_override_is_accepted_without_context_inspect(tmp_path
     assert log[0].startswith("info --format ")
     assert not any(line.startswith("context inspect") for line in log)
     assert runner.userns_mode == "rootful"
+
+@pytest.mark.parametrize(
+    "context_name,endpoint,fail_context",
+    [
+        ("default\\nremote", "unix:///var/run/docker.sock", False),
+        ("default", "not-an-endpoint", False),
+        ("default", "unix://relative/path", False),
+        ("default", "tcp://127.0.0.1:2376", False),
+        ("default", "unix:///var/run/docker.sock", True),
+    ],
+)
+def test_unknown_or_unreadable_active_context_fails_closed(
+    tmp_path, fake, monkeypatch, context_name, endpoint, fail_context
+):
+    monkeypatch.setenv("FAKE_DOCKER_CONTEXT_NAME", context_name)
+    monkeypatch.setenv("FAKE_DOCKER_CONTEXT_ENDPOINT", endpoint)
+    if fail_context:
+        monkeypatch.setenv("FAKE_DOCKER_CONTEXT_FAIL", "1")
+    runner = DockerRunner(_settings(tmp_path))
+    with pytest.raises(RuntimeError, match="verified local Docker endpoint"):
+        run(runner.start())
+    log = fake.log()
+    assert log
+    assert not any(line.startswith("info ") or line.startswith("run ") for line in log)
+    assert not runner.workspace.exists()
 

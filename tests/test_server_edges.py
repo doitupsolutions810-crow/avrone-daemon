@@ -414,7 +414,7 @@ def test_docker_runner_argv_and_failure(tmp_path, monkeypatch):
         calls.append(argv)
         if argv[1] == "context":
             if argv[2] == "show":
-                return CommandResult(cmd, 0, "default\\n", "")
+                return CommandResult(cmd, 0, "default\n", "")
             return CommandResult(cmd, 0, '"unix:///var/run/docker.sock"', "")
         if argv[1] == "info":
             return CommandResult(cmd, 0, '["name=seccomp,profile=builtin"]', "")

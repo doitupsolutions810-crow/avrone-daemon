@@ -244,11 +244,9 @@ def exec_argv(name: str, cmd: str, timeout: float | None = None) -> list[str]:
 
 
 def inspect_argv(name: str) -> list[str]:
-    # Running state, then the host dir mounted at /agent: a same-named container can belong to a
-    # different workspace (two AVRONE instances on one host share node id + agent role).
-    fmt = ("{{.State.Running}}|{{.Config.User}}|{{range .Mounts}}{{if eq .Destination \"%s\"}}{{.Source}}{{end}}{{end}}"
-           % agentfs.CONTAINER_AGENT_MOUNT)
-    return ["docker", "inspect", "-f", fmt, name]
+    # Full inspect data is required before adopting a running home. A matching /agent mount
+    # alone does not prove that the container has no extra host mounts or elevated privileges.
+    return ["docker", "inspect", "--format", "{{json .}}", name]
 
 
 def parse_inspect_details(stdout: Any) -> tuple[bool, str, str]:
@@ -277,6 +275,96 @@ def parse_inspect(stdout: Any) -> tuple[bool, str]:
     """Backward-compatible two-field view of the inspected container."""
     running, src, _user = parse_inspect_details(stdout)
     return running, src
+
+
+def parse_inspect_contract(
+    stdout: Any, *, image: str, agent_id: str, allow_network: bool
+) -> tuple[bool, str, str, bool]:
+    """Return (running, /agent source, configured user, safe-to-adopt).
+
+    A same-named container is not trusted just because it mounts the expected agent directory.
+    We also verify the complete mount set, image, labels, HOME/cwd, dropped capabilities,
+    no-new-privileges, network and namespace settings, and absence of devices/ports.
+    """
+    if isinstance(stdout, (bytes, bytearray)):
+        raw = bytes(stdout).decode("utf-8", "replace")
+    else:
+        raw = str(stdout or "")
+    try:
+        record = json.loads(raw)
+    except (TypeError, ValueError):
+        running, source, user = parse_inspect_details(raw)
+        return running, source, user, False
+    if not isinstance(record, dict):
+        return False, "", "", False
+
+    state = record.get("State")
+    config = record.get("Config")
+    host = record.get("HostConfig")
+    mounts = record.get("Mounts")
+    if not all(isinstance(x, dict) for x in (state, config, host)):
+        return False, "", "", False
+    if not isinstance(mounts, list):
+        mounts = []
+    user = config.get("User") if isinstance(config.get("User"), str) else ""
+    source = ""
+    mount_ok = (
+        len(mounts) == 1
+        and isinstance(mounts[0], dict)
+        and mounts[0].get("Type") == "bind"
+        and mounts[0].get("Destination") == agentfs.CONTAINER_AGENT_MOUNT
+        and mounts[0].get("RW") is True
+        and isinstance(mounts[0].get("Source"), str)
+    )
+    if mount_ok:
+        source = mounts[0]["Source"]
+
+    labels = config.get("Labels")
+    labels = labels if isinstance(labels, dict) else {}
+    env = config.get("Env")
+    env = env if isinstance(env, list) and all(isinstance(x, str) for x in env) else []
+    security_options = host.get("SecurityOpt")
+    security_options = (
+        [x.lower() for x in security_options if isinstance(x, str)]
+        if isinstance(security_options, list) else []
+    )
+    cap_drop = host.get("CapDrop")
+    cap_add = host.get("CapAdd")
+    devices = host.get("Devices")
+    device_requests = host.get("DeviceRequests")
+    ports = host.get("PortBindings")
+    restart = host.get("RestartPolicy")
+    restart_name = restart.get("Name", "") if isinstance(restart, dict) else None
+    network_mode = str(host.get("NetworkMode", "") or "").lower()
+    isolated_namespaces = all(
+        str(host.get(key, "") or "").lower() != "host"
+        for key in ("PidMode", "IpcMode", "UTSMode", "CgroupnsMode")
+    )
+    no_devices = not devices and not device_requests and not ports
+
+    safe = (
+        mount_ok
+        and config.get("Image") == image
+        and config.get("WorkingDir") == agentfs.CONTAINER_AGENT_MOUNT
+        and labels.get("avrone.agent-home") == "1"
+        and labels.get("avrone.agent") == agentfs.sanitize_agent_id(agent_id)
+        and env.count(f"AVRONE_AGENT_DIR={agentfs.CONTAINER_AGENT_MOUNT}") == 1
+        and env.count(f"HOME={agentfs.CONTAINER_AGENT_MOUNT}") == 1
+        and "ALL" in cap_drop if isinstance(cap_drop, list) else False
+    )
+    safe = bool(
+        safe
+        and not cap_add
+        and host.get("Privileged") is False
+        and any(x == "no-new-privileges" or x.startswith("no-new-privileges:")
+                for x in security_options)
+        and (allow_network or network_mode == "none")
+        and network_mode != "host"
+        and isolated_namespaces
+        and no_devices
+        and restart_name in ("", "no")
+    )
+    return state.get("Running") is True, source, user, safe
 
 
 class ForeignContainer(RuntimeError):
@@ -381,8 +469,14 @@ class AgentContainerPool:
                 None if force_recreate else await self._exec(inspect_argv(name), 30)
             )
             exists = not force_recreate and getattr(res, "exit_code", 1) == 0
-            running, src, configured_user = (
-                parse_inspect_details(getattr(res, "stdout", "")) if exists else (False, "", "")
+            running, src, configured_user, safe_to_adopt = (
+                parse_inspect_contract(
+                    getattr(res, "stdout", ""),
+                    image=self.image,
+                    agent_id=d.name,
+                    allow_network=self.allow_network,
+                )
+                if exists else (False, "", "", False)
             )
             if exists and src and not _same_dir(src, d):
                 # Never adopt or remove a container that belongs to another workspace.
@@ -390,9 +484,13 @@ class AgentContainerPool:
                                        f"another workspace on this host; set AVRONE_NODE_ID to tell them apart")
             if exists and not src:
                 raise ForeignContainer(f"container {name} has no verifiable /agent mount")
+            if exists and running and not safe_to_adopt:
+                # Do not adopt or kill a running same-name container with an unverifiable security
+                # profile, even when its /agent mount happens to point at this agent's directory.
+                raise ForeignContainer(f"container {name} has unverified mounts or security settings")
             if exists and running and configured_user != expected_user:
-                # A prior release may have created the same named home as root. Recreate only after
-                # its /agent source has been confirmed to be this exact private directory.
+                # The mount and security profile are sound; only the host owner identity changed.
+                # Recreate this verified container rather than running under the stale UID:GID.
                 running = False
             if not running:
                 if not force_recreate:

@@ -786,17 +786,29 @@ class AgentContainerPool:
         return removed
 
     async def close(self) -> None:
-        """Remove only containers that still prove they belong to the cached agent homes."""
+        """Remove only verified homes and block new commands throughout each cleanup attempt."""
         async with self._lock:  # no ensure() can re-adopt a home mid-removal
             homes = list(self.homes.values())
-            self.homes.clear()
             for home in homes:
-                if await self._home_cleanup_status(home) != "verified":
+                if self.homes.get(home.name) is not home:
                     continue
-                try:
-                    await self._exec(rm_argv(home.name), 30)
-                except Exception:  # noqa: BLE001
-                    pass
+                home.cleanup_pending = True
+                status = await self._home_cleanup_status(home)
+                if status == "verified":
+                    try:
+                        result = await self._exec(rm_argv(home.name), 30)
+                    except Exception:  # noqa: BLE001
+                        home.cleanup_pending = False
+                        continue
+                    if getattr(result, "exit_code", 1) == 0 or inspect_container_missing(result):
+                        self.homes.pop(home.name, None)
+                    else:
+                        home.cleanup_pending = False
+                elif status in ("missing", "unsafe"):
+                    self.homes.pop(home.name, None)
+                else:
+                    # A transient inspect failure is not permission to forget or remove a home.
+                    home.cleanup_pending = False
 
 
     def state(self) -> dict[str, Any]:

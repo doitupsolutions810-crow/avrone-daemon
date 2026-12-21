@@ -198,9 +198,13 @@ def docker_userns_mode(security_options: Any) -> str:
             or not all(isinstance(x, str) for x in security_options)):
         return "unknown"
     joined = " ".join(x.lower() for x in security_options)
-    if "rootless" in joined:
+    has_rootless = "rootless" in joined
+    has_userns = "userns" in joined
+    if has_rootless and has_userns:
+        return "unknown"
+    if has_rootless:
         return "rootless"
-    if "userns" in joined:
+    if has_userns:
         return "remapped"
     return "rootful"
 
@@ -516,6 +520,8 @@ def parse_inspect_contract(
         and config.get("Cmd") == ["infinity"]
         and labels.get("avrone.agent-home") == "1"
         and labels.get("avrone.agent") == agentfs.sanitize_agent_id(agent_id)
+        and sum(item.startswith("AVRONE_AGENT_DIR=") for item in env) == 1
+        and sum(item.startswith("HOME=") for item in env) == 1
         and last_env_value("AVRONE_AGENT_DIR") == agentfs.CONTAINER_AGENT_MOUNT
         and last_env_value("HOME") == agentfs.CONTAINER_AGENT_MOUNT
         and isinstance(cap_drop, list)

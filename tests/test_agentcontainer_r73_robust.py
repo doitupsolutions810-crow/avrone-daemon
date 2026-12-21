@@ -155,6 +155,8 @@ def test_live_home_with_separator_in_path_not_foreign(tmp_path):
                     "Image": "alpine:3",
                     "User": f"{owner.st_uid}:{owner.st_gid}",
                     "WorkingDir": "/agent",
+                    "Entrypoint": ["sleep"],
+                    "Cmd": ["infinity"],
                     "Labels": {"avrone.agent-home": "1", "avrone.agent": "a"},
                     "Env": ["AVRONE_AGENT_DIR=/agent", "HOME=/agent"],
                 },

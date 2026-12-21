@@ -138,7 +138,7 @@ def test_busy_home_not_reaped_by_other_agent(ws):
         p.begin(na)  # a long command starts in a's home
         t[0] = 30.0
         await p.ensure(ws / "b")  # another agent's ensure runs the reaper
-        assert d.rms(na) == 1  # only the pre-create cleanup rm, never a reap
+        assert d.rms(na) == 0  # active cached homes are never removed
         assert na in p.homes and na in d.running
         p.end(na)
         t[0] = 35.0
@@ -146,7 +146,7 @@ def test_busy_home_not_reaped_by_other_agent(ws):
         assert na in p.homes  # idle counts from end(): 5 s < 10 s
         t[0] = 46.0
         await p.ensure(ws / "b")
-        assert na not in p.homes and d.rms(na) == 2
+        assert na not in p.homes and d.rms(na) == 1
     asyncio.run(go())
 
 
@@ -946,5 +946,60 @@ def test_uninspectable_cached_home_fails_closed_without_rm_or_recreate(ws):
             await p.ensure(ws / "a")
         assert d.runs() == 1 and d.rms(name) == 0
         assert [call[1] for call in d.calls].count("inspect") == 2
+    asyncio.run(go())
+
+def test_reaper_refuses_to_remove_cached_name_with_foreign_profile(ws):
+    async def go():
+        d, t = Docker(), [0.0]
+        p = pool(d, t)
+        name = await p.ensure(ws / "a")
+        tampered = d.inspect_record(name)
+        tampered["Mounts"].append({
+            "Type": "bind", "Source": str(ws.parent), "Destination": "/host",
+            "RW": True, "Propagation": "rprivate",
+        })
+        d.inspect_overrides[name] = tampered
+        t[0] = 30.0
+        assert await p.reap_idle() == []
+        assert d.rms(name) == 0 and d.runs() == 1
+        assert name in d.running and name not in p.homes
+    asyncio.run(go())
+
+
+def test_close_refuses_to_remove_cached_name_with_foreign_profile(ws):
+    async def go():
+        d, t = Docker(), [0.0]
+        p = pool(d, t)
+        name = await p.ensure(ws / "a")
+        tampered = d.inspect_record(name)
+        tampered["HostConfig"]["Privileged"] = True
+        d.inspect_overrides[name] = tampered
+        await p.close()
+        assert d.rms(name) == 0 and d.runs() == 1
+        assert name in d.running and not p.homes
+    asyncio.run(go())
+
+
+def test_reaper_preserves_cache_when_docker_inspect_is_unavailable(ws):
+    class FlakyDocker(Docker):
+        def __init__(self):
+            super().__init__()
+            self.fail_inspect = False
+
+        async def __call__(self, argv, timeout):
+            if self.fail_inspect and argv[1] == "inspect":
+                self.calls.append(list(argv))
+                return R(1, "", "permission denied")
+            return await super().__call__(argv, timeout)
+
+    async def go():
+        d, t = FlakyDocker(), [0.0]
+        p = pool(d, t)
+        name = await p.ensure(ws / "a")
+        d.fail_inspect = True
+        t[0] = 30.0
+        assert await p.reap_idle() == []
+        assert name in p.homes and name in d.running
+        assert d.rms(name) == 0 and d.runs() == 1
     asyncio.run(go())
 

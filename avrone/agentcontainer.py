@@ -114,11 +114,11 @@ def container_name(node: str, agent_id: str) -> str:
 DOCKER_CONTEXT_FORMAT = "{{json .Endpoints.docker.Host}}"
 
 
-def docker_context_inspect_argv(env: Mapping[str, str] | None = None) -> list[str] | None:
-    """Return a context-inspect command, or None when DOCKER_HOST is the active override.
+def docker_context_probe_argv(env: Mapping[str, str] | None = None) -> list[str] | None:
+    """Return the first context probe, or None when DOCKER_HOST is the active override.
 
-    Docker precedence: DOCKER_CONTEXT overrides DOCKER_HOST. Without an explicit context,
-    a non-empty DOCKER_HOST overrides the persisted current context.
+    Docker precedence: DOCKER_CONTEXT overrides DOCKER_HOST. Without either override, first
+    resolve the persisted current context name with docker context show.
     """
     source = os.environ if env is None else env
     context = str(source.get("DOCKER_CONTEXT", "") or "").strip()
@@ -127,7 +127,31 @@ def docker_context_inspect_argv(env: Mapping[str, str] | None = None) -> list[st
         return ["docker", "context", "inspect", context, "--format", DOCKER_CONTEXT_FORMAT]
     if host:
         return None
-    return ["docker", "context", "inspect", "--format", DOCKER_CONTEXT_FORMAT]
+    return ["docker", "context", "show"]
+
+
+def docker_context_inspect_argv(context: str) -> list[str]:
+    """Inspect one explicit context name using a scalar endpoint formatter."""
+    name = str(context or "").strip()
+    if (not name or len(name) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in name)):
+        raise ValueError("invalid Docker context name")
+    return ["docker", "context", "inspect", name, "--format", DOCKER_CONTEXT_FORMAT]
+
+
+def parse_docker_context_name(stdout: Any) -> str:
+    """Accept exactly one bounded context name from docker context show."""
+    if isinstance(stdout, (bytes, bytearray)):
+        raw = bytes(stdout).decode("utf-8", "replace")
+    else:
+        raw = str(stdout or "")
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    if len(lines) != 1:
+        return ""
+    name = lines[0]
+    if (len(name) > 128 or any(ord(char) < 32 or ord(char) == 127 for char in name)):
+        return ""
+    return name
 
 
 def parse_docker_context_endpoint(stdout: Any) -> str:

@@ -248,3 +248,22 @@ On main, recent scheduled agent-squad-campaign runs failing (e.g. 51337424067); 
 Note: companion workflow `.github/workflows/squad-round-notify.yml` failed on recent pushes (conclusion failure), but this is not the CI workflow under examination.
 
 **Status: CI green on descent/xcv-trust-gates with real runners.** Report success and recommend pausing this automation. No force-push. Do not delete branches.
+
+## CI Status Check 2026-12-23T17:10Z (head d6f7406f)
+
+Most recent CI workflow run on branch `descent/xcv-trust-gates`: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/51377805078 (run 2830, SHA d6f7406ffd2b7ec5a11ae86045eff8dcf19f06c6) completed with conclusion **success**.
+
+Jobs completed with real runners assigned:
+- docker-verify: runner_id 1000017456, runner_name "GitHub Actions 1000017456"
+- test (3.11): runner_id 1000017457, runner_name "GitHub Actions 1000017457"
+- test (3.12): runner_id 1000017458, runner_name "GitHub Actions 1000017458"
+
+No runner ID zero, blank name, or logs 404 observed. Checkout and all steps succeeded.
+
+Verify.sh exists at repo root on the branch. docker-verify job is present in .github/workflows/ci.yml (runs-on ubuntu-24.04, builds image and runs Verify.sh).
+
+On main, recent scheduled agent-squad-campaign runs failing (e.g. 51337424067); model-bench success earlier.
+
+Note: companion workflow `.github/workflows/squad-round-notify.yml` failed on recent pushes (conclusion failure), but this is not the CI workflow under examination.
+
+**Status: CI green on descent/xcv-trust-gates with real runners.** Report success and recommend pausing this automation. No force-push. Do not delete branches.

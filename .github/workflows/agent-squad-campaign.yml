@@ -2,6 +2,11 @@ name: Agent squad campaign
 on:
   push:
     branches: [main]
+    # Agent-generated reports are outputs of this workflow, not new campaign inputs.
+    # Ignore report-only commits to prevent an infinite push -> campaign -> report loop.
+    paths-ignore:
+      - "docs/agent-reports/**"
+      - "docs/agent-collusion.md"
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
@@ -62,9 +67,15 @@ jobs:
           } > docs/agent-reports/agent-edge.md
           git config user.name "crow-agent-squad"
           git config user.email "crow-agent-squad@users.noreply.github.com"
-          git pull --rebase origin main
           git add docs/agent-reports/agent-edge.md
-          git diff --cached --quiet || (git commit -m "agent-edge report" && git push)
+          if git diff --cached --quiet; then
+            echo "No report changes to publish."
+            exit 0
+          fi
+          # Commit first so the worktree is clean before rebasing on concurrent report jobs.
+          git commit -m "agent-edge report"
+          git pull --rebase origin main
+          git push
   agent-robust:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -102,9 +113,15 @@ jobs:
           } > docs/agent-reports/agent-robust.md
           git config user.name "crow-agent-squad"
           git config user.email "crow-agent-squad@users.noreply.github.com"
-          git pull --rebase origin main
           git add docs/agent-reports/agent-robust.md
-          git diff --cached --quiet || (git commit -m "agent-robust report" && git push)
+          if git diff --cached --quiet; then
+            echo "No report changes to publish."
+            exit 0
+          fi
+          # Commit first so the worktree is clean before rebasing on concurrent report jobs.
+          git commit -m "agent-robust report"
+          git pull --rebase origin main
+          git push
   agent-collusion:
     needs: [agent-edge, agent-robust]
     if: always()
@@ -147,6 +164,11 @@ jobs:
         run: |
           git config user.name "crow-agent-squad"
           git config user.email "crow-agent-squad@users.noreply.github.com"
-          git pull --rebase origin main
           git add docs/agent-collusion.md
-          git diff --cached --quiet || (git commit -m "agent collusion synthesis" && git push)
+          if git diff --cached --quiet; then
+            echo "No collusion report changes to publish."
+            exit 0
+          fi
+          git commit -m "agent collusion synthesis"
+          git pull --rebase origin main
+          git push

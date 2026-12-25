@@ -4,6 +4,11 @@ name: Regen master prompt and report
 on:
   push:
     branches: [main]
+    # Generated reports are outputs, not inputs; don't recurse into another full gate.
+    paths-ignore:
+      - "docs/ci-latest-report.md"
+      - "docs/agent-reports/**"
+      - "docs/agent-collusion.md"
   workflow_dispatch:
 permissions:
   contents: write
@@ -63,5 +68,18 @@ jobs:
           git add docs/ci-latest-report.md
           if ! git diff --cached --quiet; then
             git commit -m "CI gate report"
-            git push
+            # The agent-squad publishers may move main between checkout and this push.
+            # Rebase onto the latest main and retry rejected non-fast-forward pushes.
+            pushed=0
+            for attempt in 1 2 3 4 5; do
+              git fetch origin main
+              git rebase origin/main
+              if git push origin HEAD:main; then
+                pushed=1
+                break
+              fi
+              echo "main moved while publishing CI report (attempt $attempt/5)"
+              sleep "$attempt"
+            done
+            test "$pushed" = 1
           fi

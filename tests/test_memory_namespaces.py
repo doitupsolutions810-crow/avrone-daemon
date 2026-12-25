@@ -168,3 +168,43 @@ def test_compaction_keeps_latest(data):
     lines = (data / "memory.jsonl").read_text().splitlines()
     assert len(lines) < 300  # superseded records were compacted away
     assert st.load("builder")["same"]["value"] == "v299"
+
+
+def test_new_memory_records_have_stable_v1_provenance_fields(data):
+    store = memstore.MemoryStore(data / "memory.jsonl")
+    record = store.save(
+        "builder", "decision", "use sqlite", agent="Builder-1", run_id="run-123",
+        source_kind="agent_run", source_ref="run-123", confidence=0.9,
+        sensitivity="private", provenance={"task": "database selection", "verified": True},
+    )
+    assert record["memory_version"] == 1
+    assert len(record["record_id"]) == 36
+    assert record["source_kind"] == "agent_run" and record["source_ref"] == "run-123"
+    assert record["confidence"] == 0.9 and record["sensitivity"] == "private"
+    assert store.load("builder")["decision"]["record_id"] == record["record_id"]
+
+
+@pytest.mark.parametrize("fields", [
+    {"source_kind": "unknown"},
+    {"confidence": 1.5},
+    {"confidence": True},
+    {"sensitivity": "publicly-secret"},
+    {"provenance": {"api_token": "must-not-enter-memory-metadata"}},
+])
+def test_invalid_memory_provenance_refused(data, fields):
+    with pytest.raises(memstore.MemoryRefused):
+        memstore.MemoryStore(data / "memory.jsonl").save("builder", "bad", "value", **fields)
+
+
+def test_invalid_versioned_memory_row_is_ignored_but_legacy_still_loads(data):
+    data.mkdir(parents=True)
+    rows = [
+        {"key": "legacy", "value": "still readable", "ts": 1, "agent": "Builder-1"},
+        {"memory_version": 1, "record_id": "not-a-uuid", "ns": "builder",
+         "key": "broken", "value": "ignore", "ts": 2, "source_kind": "agent_run",
+         "confidence": 0.5, "sensitivity": "private"},
+    ]
+    (data / "memory.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    store = memstore.MemoryStore(data / "memory.jsonl")
+    assert "legacy" in store.load("builder")
+    assert "broken" not in store.load("builder")

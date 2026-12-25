@@ -1,0 +1,129 @@
+{
+  "contract": "asset-reference/1",
+  "schema": "schemas/asset-reference-v1.schema.json",
+  "valid": [
+    {
+      "id": "minimal-utc",
+      "value": {
+        "asset_version": "asset-reference/1",
+        "asset_id": "123e4567-e89b-12d3-a456-426614174000",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "image/png",
+        "size_bytes": 42,
+        "storage_uri": "/api/assets/123e4567-e89b-12d3-a456-426614174000/content",
+        "created_at": "2026-12-25T05:00:00Z",
+        "owner": "image-agent",
+        "sensitivity": "private"
+      }
+    },
+    {
+      "id": "full-fractional-offset",
+      "value": {
+        "asset_version": "asset-reference/1",
+        "asset_id": "123e4567-e89b-12d3-a456-426614174001",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "media_type": "audio/wav",
+        "size_bytes": 2048,
+        "storage_uri": "s3://crow-assets/sha256/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "created_at": "2026-12-25T05:00:00.125+05:30",
+        "owner": "voice-agent",
+        "job_id": "job-42",
+        "agent_id": "voice-agent",
+        "sensitivity": "restricted",
+        "provenance": {
+          "provider": "piper",
+          "revision": 2,
+          "verified": true,
+          "comment": null
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "id": "unknown-version",
+      "value": {
+        "asset_version": "asset-reference/2",
+        "asset_id": "123e4567-e89b-12d3-a456-426614174000",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "image/png",
+        "size_bytes": 42,
+        "storage_uri": "/asset",
+        "created_at": "2026-12-25T05:00:00Z",
+        "owner": "test",
+        "sensitivity": "private"
+      }
+    },
+    {
+      "id": "uppercase-digest",
+      "value": {
+        "asset_version": "asset-reference/1",
+        "asset_id": "123e4567-e89b-12d3-a456-426614174000",
+        "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "media_type": "image/png",
+        "size_bytes": 42,
+        "storage_uri": "/asset",
+        "created_at": "2026-12-25T05:00:00Z",
+        "owner": "test",
+        "sensitivity": "private"
+      }
+    },
+    {
+      "id": "boolean-size",
+      "value": {
+        "asset_version": "asset-reference/1",
+        "asset_id": "123e4567-e89b-12d3-a456-426614174000",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "image/png",
+        "size_bytes": true,
+        "storage_uri": "/asset",
+        "created_at": "2026-12-25T05:00:00Z",
+        "owner": "test",
+        "sensitivity": "private"
+      }
+    },
+    {
+      "id": "missing-timezone",
+      "value": {
+        "asset_version": "asset-reference/1",
+        "asset_id": "123e4567-e89b-12d3-a456-426614174000",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "image/png",
+        "size_bytes": 42,
+        "storage_uri": "/asset",
+        "created_at": "2026-12-25T05:00:00",
+        "owner": "test",
+        "sensitivity": "private"
+      }
+    },
+    {
+      "id": "invalid-calendar-date",
+      "value": {
+        "asset_version": "asset-reference/1",
+        "asset_id": "123e4567-e89b-12d3-a456-426614174000",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "image/png",
+        "size_bytes": 42,
+        "storage_uri": "/asset",
+        "created_at": "2026-02-30T05:00:00Z",
+        "owner": "test",
+        "sensitivity": "private"
+      }
+    },
+    {
+      "id": "unknown-property",
+      "value": {
+        "asset_version": "asset-reference/1",
+        "asset_id": "123e4567-e89b-12d3-a456-426614174000",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "image/png",
+        "size_bytes": 42,
+        "storage_uri": "/asset",
+        "created_at": "2026-12-25T05:00:00Z",
+        "owner": "test",
+        "sensitivity": "private",
+        "unexpected": "must-be-refused"
+      }
+    }
+  ]
+}

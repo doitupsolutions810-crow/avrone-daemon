@@ -10,6 +10,14 @@ Crow OS is the canonical owner of the platform schemas. AVRONE vendors the execu
 
 No new broker or database is required: the durable SQLite job queue and locked JSONL memory store remain authoritative.
 
+## Asset-reference conformance
+
+AVRONE vendors Crow OS's canonical `asset-reference/1` schema and conformance vectors at
+`schemas/asset-reference-v1.schema.json` and
+`schemas/conformance/asset-reference-v1.json`. The adapter validates metadata only;
+the storage-owning service remains responsible for authorization, URI resolution and
+binary integrity. All shared valid and invalid vectors are exercised in CI.
+
 ## Provenance-aware agent recall
 
 The memory_recall tool searches only the calling agent's local namespace. It filters out restricted records by default, supports source_kind, min_confidence and sensitivity filters, and weights lexical matches by the record's confidence. It does not return provenance values or source references in the prompt.

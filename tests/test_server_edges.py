@@ -423,21 +423,28 @@ def test_docker_runner_argv_and_failure(tmp_path, monkeypatch):
     assert calls[-1][:3] == ["docker", "rm", "-f"]
 
 
-def test_establish_auto_falls_back_to_local(tmp_path, monkeypatch):
+def test_establish_auto_requires_docker_and_fails_closed(tmp_path, monkeypatch):
+    from avrone import sovereign
+    monkeypatch.setattr(sovereign.shutil, "which", lambda n: None)
+    with pytest.raises(RuntimeError, match="Docker sandbox is unavailable.*refusing unsafe LocalRunner fallback"):
+        run(sovereign.establish(rsettings(tmp_path, runner="auto")))
+
+
+def test_establish_auto_docker_start_failure_does_not_fall_back(tmp_path, monkeypatch):
     from avrone import sovereign
     monkeypatch.setattr(sovereign.shutil, "which", lambda n: "/usr/bin/docker")
 
-    async def bad_start(self):
+    async def broken_start(self):
         raise RuntimeError("docker broken")
-    monkeypatch.setattr(sovereign.DockerRunner, "start", bad_start)
-    r = run(sovereign.establish(rsettings(tmp_path, runner="auto")))
-    assert r.kind == "local"
-    # explicit docker choice does not silently fall back
-    with pytest.raises(RuntimeError, match="docker broken"):
-        run(sovereign.establish(rsettings(tmp_path, runner="docker")))
-    # auto without docker on PATH picks local directly
-    monkeypatch.setattr(sovereign.shutil, "which", lambda n: None)
-    assert run(sovereign.establish(rsettings(tmp_path, runner="auto"))).kind == "local"
+
+    async def host_runner_must_not_start(self):
+        raise AssertionError("auto mode must never start LocalRunner")
+
+    monkeypatch.setattr(sovereign.DockerRunner, "start", broken_start)
+    monkeypatch.setattr(sovereign.LocalRunner, "start", host_runner_must_not_start)
+    with pytest.raises(RuntimeError, match="docker broken.*refusing unsafe LocalRunner fallback"):
+        run(sovereign.establish(rsettings(tmp_path, runner="auto")))
+
 
 
 def test_establish_health_check_failure(tmp_path, monkeypatch):

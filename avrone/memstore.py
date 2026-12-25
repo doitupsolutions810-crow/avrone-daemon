@@ -193,7 +193,7 @@ def _memory_v1_fields(raw: dict[str, Any], *, fill_missing: bool) -> dict[str, A
     except (ValueError, AttributeError):
         raise MemoryRefused("record_id must be a UUID") from None
     source_kind = raw.get("source_kind", "agent_run" if fill_missing else None)
-    if source_kind not in MEMORY_SOURCE_KINDS:
+    if not isinstance(source_kind, str) or source_kind not in MEMORY_SOURCE_KINDS:
         raise MemoryRefused("source_kind is not supported")
     confidence = raw.get("confidence", 0.5 if fill_missing else None)
     try:
@@ -204,7 +204,7 @@ def _memory_v1_fields(raw: dict[str, Any], *, fill_missing: bool) -> dict[str, A
             or not math.isfinite(confidence_value) or not 0 <= confidence_value <= 1):
         raise MemoryRefused("confidence must be between 0 and 1")
     sensitivity = raw.get("sensitivity", "private" if fill_missing else None)
-    if sensitivity not in MEMORY_SENSITIVITY:
+    if not isinstance(sensitivity, str) or sensitivity not in MEMORY_SENSITIVITY:
         raise MemoryRefused("sensitivity is not supported")
     out = {
         "memory_version": MEMORY_VERSION, "record_id": record_id,

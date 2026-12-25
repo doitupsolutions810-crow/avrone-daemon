@@ -4,6 +4,7 @@ path containment (sibling-clone prefix bug, .git, the repo root, directories, NU
 non-string content, write errors, the clone-failure copy fallback, and evolve_diff for a
 rejected proposal."""
 import asyncio
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -248,3 +249,49 @@ def test_meta_records_base_sha(env):
     r = propose(env, [{"path": "pkg/q.py", "content": "Q = 1\n"}])
     meta = json.loads((Path(env.ctx.core.settings.data_dir) / "evolve" / f"{r['pid']}.json").read_text())
     assert meta["base"] == _git(env.repo, "rev-parse", "HEAD").strip()
+
+
+# ------------------------------------------------------------------ source fingerprint provenance
+def test_meta_records_pre_edit_source_fingerprints(env):
+    r = propose(env, [
+        {"path": "pkg/__init__.py", "content": "VALUE = 2\\n"},
+        {"path": "pkg/new.py", "content": "NEW = 1\\n"},
+    ])
+    assert r["passed"]
+    meta = json.loads((Path(env.ctx.core.settings.data_dir) / "evolve" / f"{r['pid']}.json").read_text())
+    assert meta["source_hashes"]["pkg/__init__.py"] == hashlib.sha256(b"VALUE = 1\\n").hexdigest()
+    assert meta["source_hashes"]["pkg/new.py"] is None
+
+
+def test_verify_accepts_unchanged_source_fingerprints(env):
+    r = propose(env, [{"path": "pkg/__init__.py", "content": "VALUE = 2\\n"}])
+    assert r["passed"]
+    out = run(evolve.t_evolve_verify(env.ctx, {"pid": r["pid"]}))
+    assert "SAFE TO PROMOTE" in out
+
+
+def test_verify_rejects_stale_modified_source(env):
+    r = propose(env, [{"path": "pkg/__init__.py", "content": "VALUE = 2\\n"}])
+    assert r["passed"]
+    (env.repo / "pkg" / "__init__.py").write_text("VALUE = 3\\n")
+    out = run(evolve.t_evolve_verify(env.ctx, {"pid": r["pid"]}))
+    assert "STALE" in out and "pkg/__init__.py" in out
+
+
+def test_verify_rejects_new_file_collision(env):
+    r = propose(env, [{"path": "pkg/new.py", "content": "NEW = 1\\n"}])
+    assert r["passed"]
+    (env.repo / "pkg" / "new.py").write_text("NEW = 99\\n")
+    out = run(evolve.t_evolve_verify(env.ctx, {"pid": r["pid"]}))
+    assert "STALE" in out and "pkg/new.py" in out
+
+
+def test_verify_refuses_legacy_proposal_without_fingerprints(env):
+    r = propose(env, [{"path": "pkg/__init__.py", "content": "VALUE = 2\\n"}])
+    assert r["passed"]
+    mp = Path(env.ctx.core.settings.data_dir) / "evolve" / f"{r['pid']}.json"
+    meta = json.loads(mp.read_text())
+    meta.pop("source_hashes")
+    mp.write_text(json.dumps(meta))
+    out = run(evolve.t_evolve_verify(env.ctx, {"pid": r["pid"]}))
+    assert "REFUSED" in out and "legacy" in out

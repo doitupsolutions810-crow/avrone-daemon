@@ -268,7 +268,7 @@ def test_docker_run_tool_removes_container_on_timeout(tmp_path, monkeypatch):
 
 
 # ------------------------------------------------------------------ establish / labels
-def test_auto_falls_back_to_local_when_docker_health_check_fails(tmp_path, monkeypatch):
+def test_auto_fails_closed_when_docker_health_check_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(sovereign.shutil, "which", lambda n: "/usr/bin/docker")
     stopped = []
 
@@ -280,11 +280,23 @@ def test_auto_falls_back_to_local_when_docker_health_check_fails(tmp_path, monke
 
     async def stop(self):
         stopped.append(1)
+
+    async def host_runner_must_not_start(self):
+        raise AssertionError("auto mode must never start LocalRunner")
+
     monkeypatch.setattr(DockerRunner, "start", start)
     monkeypatch.setattr(DockerRunner, "run", drun)
     monkeypatch.setattr(DockerRunner, "stop", stop)
-    r = run(sovereign.establish(_settings(tmp_path, runner="auto")))
-    assert r.kind == "local" and stopped == [1]
+    monkeypatch.setattr(sovereign.LocalRunner, "start", host_runner_must_not_start)
+    with pytest.raises(RuntimeError, match="refusing unsafe LocalRunner fallback"):
+        run(sovereign.establish(_settings(tmp_path, runner="auto")))
+    assert stopped == [1]
+
+
+def test_auto_without_docker_refuses_host_execution(tmp_path, monkeypatch):
+    monkeypatch.setattr(sovereign.shutil, "which", lambda n: None)
+    with pytest.raises(RuntimeError, match="Docker sandbox is unavailable.*refusing unsafe LocalRunner fallback"):
+        run(sovereign.establish(_settings(tmp_path, runner="auto")))
 
 
 def test_explicit_docker_health_failure_still_raises(tmp_path, monkeypatch):

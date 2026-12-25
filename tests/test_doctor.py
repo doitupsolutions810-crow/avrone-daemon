@@ -135,8 +135,8 @@ def test_bad_runner_fails(tmp_path):
     rep = d.run_doctor(_settings(tmp_path, runner="podman"), env=_safe_env(), which=_docker, sockets=())
     assert not rep["ok"]
     assert _by_name(rep)["runner"][0]["status"] == "fail"
-    # unknown runner falls back to local: treated as unsandboxed
-    assert rep["toggles"]["host_shell"] == "on"
+    # Unknown runner values are rejected without implying host-shell execution.
+    assert rep["toggles"]["host_shell"] == "off"
 
 
 def test_docker_runner_without_cli_fails(tmp_path):
@@ -162,9 +162,22 @@ def test_docker_socket_not_accessible(tmp_path, monkeypatch):
 
 
 def test_auto_and_local_runner_info(tmp_path):
-    assert "pick docker" in d.check_docker("auto", _docker, {}, sockets=())[0].detail
-    assert "pick local" in d.check_docker("auto", _nodocker, {}, sockets=())[0].detail
+    with_docker = d.check_docker("auto", _docker, {}, sockets=_sock(tmp_path))[0]
+    assert with_docker.status == "info" and "selects Docker only" in with_docker.detail
+    cli_without_daemon = d.check_docker("auto", _docker, {}, sockets=())[0]
+    assert cli_without_daemon.status == "warn"
+    assert "will not fall back to the host runner" in cli_without_daemon.hint
+    without_docker = d.check_docker("auto", _nodocker, {}, sockets=())[0]
+    assert without_docker.status == "fail"
+    assert "host-runner fallback is disabled" in without_docker.detail
     assert d.check_docker("local", _docker, {})[0].status == "info"
+
+
+def test_auto_runner_without_docker_is_not_a_local_shell(tmp_path):
+    rep = d.run_doctor(_settings(tmp_path, runner="auto"), env=_safe_env(), which=_nodocker, sockets=())
+    assert not rep["ok"]
+    assert _by_name(rep)["docker"][0]["status"] == "fail"
+    assert rep["toggles"]["host_shell"] == "off"
 
 
 # ------------------------------------------------------------------ insecure combos

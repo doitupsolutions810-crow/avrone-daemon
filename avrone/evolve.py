@@ -461,6 +461,7 @@ async def _propose_once(ctx: "AgentContext", goal: str, edits: list, test_cmd: s
             res = again
     tail = "\n".join((res.stdout or res.stderr or "").splitlines()[-25:])
     commit_error = ""
+    proposal_sha = ""
     if passed:
         c = await _sh(ctx, f"git add -A && git -c user.email=a@a -c user.name=avrone -c core.hooksPath=/dev/null "
                            f"commit -q --no-verify --allow-empty -m {commit_message(goal)} 2>&1", wt)
@@ -468,11 +469,18 @@ async def _propose_once(ctx: "AgentContext", goal: str, edits: list, test_cmd: s
             passed = False
             commit_error = ("commit failed: " + str(getattr(c, "stdout", "") or getattr(c, "stderr", ""))[-300:]).strip()
             tail = (tail + "\n" + commit_error).strip()
+        else:
+            head = await _sh(ctx, "git rev-parse HEAD 2>/dev/null", wt, timeout=60)
+            proposal_sha = (head.stdout or "").strip() if getattr(head, "exit_code", 1) == 0 else ""
+            if not re.fullmatch(r"[0-9a-f]{7,64}", proposal_sha):
+                passed = False
+                commit_error = "proposal commit SHA could not be verified"
+                tail = (tail + "\n" + commit_error).strip()
     duration = round(_now() - t0, 3)
     meta = {"pid": pid, "goal": goal, "branch": branch, "files": changed, "passed": passed,
             "by": ctx.name, "ts": time.time(), "test_cmd": test_cmd, "worktree": str(wt),
             "flaky_retry": flaky, "test_tail": tail[-3000:], "duration_s": duration, "base": base_sha,
-            "source_hashes": source_hashes,
+            "source_hashes": source_hashes, "proposal_sha": proposal_sha or None,
             **({"commit_error": commit_error} if commit_error else {}), **(extra_meta or {})}
     atomic_write(_meta_path(ctx, pid), json.dumps(meta))
     _emit(ctx, "evolve.propose", pid=pid, passed=passed, files=changed, duration_s=duration)
@@ -1314,6 +1322,15 @@ async def t_evolve_verify(ctx: "AgentContext", args: dict[str, Any]) -> str:
     base = meta.get("base")
     if not isinstance(base, str) or re.fullmatch(r"[0-9a-f]{7,64}", base) is None:
         return f"REFUSED: proposal {pid} has no valid tested base commit."
+    proposal_sha = meta.get("proposal_sha")
+    if (not isinstance(proposal_sha, str)
+            or re.fullmatch(r"[0-9a-f]{7,64}", proposal_sha) is None
+            or _wt is None or not _wt.is_dir()):
+        return f"REFUSED: proposal {pid} has no intact tested commit identity."
+    head = await _sh(ctx, "git rev-parse HEAD 2>/dev/null", _wt, timeout=30)
+    current_proposal_sha = (head.stdout or "").strip() if getattr(head, "exit_code", 1) == 0 else ""
+    if current_proposal_sha != proposal_sha:
+        return f"REFUSED: proposal {pid} worktree commit changed after testing."
     fingerprints = meta.get("source_hashes")
     files = meta.get("files")
     if (not isinstance(fingerprints, dict) or not fingerprints or not isinstance(files, list)

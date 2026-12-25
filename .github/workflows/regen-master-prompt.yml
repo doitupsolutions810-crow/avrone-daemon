@@ -36,12 +36,12 @@ jobs:
         run: |
           git config user.name "avrone-regen-bot"
           git config user.email "avrone-regen-bot@users.noreply.github.com"
-          # The agent-squad can publish to main while this gate is running. Rebase
-          # first, regenerate against the latest tree, and retry rejected pushes.
+          # Rebuild from the latest main on every attempt. This avoids rebase conflicts
+          # with generated files committed by other concurrent publishers.
           pushed=0
           for attempt in 1 2 3 4 5; do
             git fetch origin main
-            git rebase FETCH_HEAD
+            git reset --hard FETCH_HEAD
             python tools/make_master_prompt.py
             git add MASTER_PROMPT.md
             if ! git diff --cached --quiet; then
@@ -65,35 +65,37 @@ jobs:
       - name: Publish report
         if: always()
         run: |
-          {
-            echo "# CI gate report (auto-generated)"
-            echo
-            echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            echo "- pytest exit: $(cat /tmp/exit 2>/dev/null || echo n/a)"
-            echo
-            echo '```text'
-            grep -E '^FAILED|^ERROR' /tmp/pytest.log 2>/dev/null || true
-            echo "...(tail)"
-            tail -n 60 /tmp/pytest.log 2>/dev/null || true
-            echo '```'
-          } > docs/ci-latest-report.md
           git config user.name "avrone-regen-bot"
           git config user.email "avrone-regen-bot@users.noreply.github.com"
-          git add docs/ci-latest-report.md
-          if ! git diff --cached --quiet; then
+          pushed=0
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            # Rebuild from the latest main; /tmp/pytest.log survives this git reset.
+            git reset --hard FETCH_HEAD
+            mkdir -p docs
+            {
+              echo "# CI gate report (auto-generated)"
+              echo
+              echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+              echo "- pytest exit: $(cat /tmp/exit 2>/dev/null || echo n/a)"
+              echo
+              printf '\x60\x60\x60text\n'
+              grep -E '^FAILED|^ERROR' /tmp/pytest.log 2>/dev/null || true
+              echo "...(tail)"
+              tail -n 60 /tmp/pytest.log 2>/dev/null || true
+              printf '\x60\x60\x60\n'
+            } > docs/ci-latest-report.md
+            git add docs/ci-latest-report.md
+            if git diff --cached --quiet; then
+              pushed=1
+              break
+            fi
             git commit -m "CI gate report"
-            # The agent-squad publishers may move main between checkout and this push.
-            # Rebase onto the latest main and retry rejected non-fast-forward pushes.
-            pushed=0
-            for attempt in 1 2 3 4 5; do
-              git fetch origin main
-              git rebase FETCH_HEAD
-              if git push origin HEAD:main; then
-                pushed=1
-                break
-              fi
-              echo "main moved while publishing CI report (attempt $attempt/5)"
-              sleep "$attempt"
-            done
-            test "$pushed" = 1
-          fi
+            if git push origin HEAD:main; then
+              pushed=1
+              break
+            fi
+            echo "main moved while publishing CI report (attempt $attempt/5)"
+            sleep "$attempt"
+          done
+          test "$pushed" = 1

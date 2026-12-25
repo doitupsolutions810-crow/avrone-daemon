@@ -12,9 +12,9 @@
 #   AVRONE_UID/GID       user the server runs as (default 1000:1000, so the ./workspace and
 #                        ./data bind mounts stay owned by you; run `mkdir -p workspace data`
 #                        first, or Docker creates them root-owned). 0:0 restores the old root mode.
-#   DOCKER_GID           gid owning /var/run/docker.sock on the host
-#                        (`stat -c %g /var/run/docker.sock`), so the docker runner can reach it.
-#                        Without access, AVRONE_RUNNER=auto falls back to the local runner.
+#   DOCKER_GID           gid owning the configured Docker socket, so the runner can reach it.
+#                        For rootless Docker, match the UID/GID and socket permissions of its owner.
+#                        Use AVRONE_RUNNER=docker on older releases; fail-closed auto never runs locally.
 #   AVRONE_ALLOW_NETWORK sandbox containers get --network none unless this is true
 #   AVRONE_READ_ONLY     read-only root filesystem (default true; /tmp is a tmpfs)
 # Check a node with: docker compose run --rm avrone avrone-cli doctor
@@ -36,7 +36,14 @@ services:
       AVRONE_ALLOW_NETWORK: ${AVRONE_ALLOW_NETWORK:-false}
       HOME: /tmp
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock   # docker runner; this grants control of host Docker
+      # Prefer a rootless Docker daemon socket for a smaller host privilege boundary.
+      # The socket is mounted read/write because AVRONE must create/inspect/exec/remove
+      # agent containers. Never expose this API to agents or the public network.
+      - type: bind
+        source: ${AVRONE_DOCKER_SOCKET:-/var/run/docker.sock}
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
       - ./workspace:${PWD}/workspace
       - ./data:/srv/data
     extra_hosts: ["host.docker.internal:host-gateway"]

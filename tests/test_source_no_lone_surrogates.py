@@ -28,4 +28,3 @@ def test_no_lone_surrogates_in_package_docstrings():
 def test_bridge_imports_and_documents_the_example_literally():
     import avrone.bridge as bridge
     assert "\\ud800" in bridge.safe_run_id.__doc__
-

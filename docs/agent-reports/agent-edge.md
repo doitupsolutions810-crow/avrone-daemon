@@ -30,4 +30,3 @@ NECESSARY: order/integration edge exposed in edge_b.log (see FAILED lines above)
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
 46 passed, 316 skipped, 11777 deselected, 1 warning in 17.57s
 ```
-

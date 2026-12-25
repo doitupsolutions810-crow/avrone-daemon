@@ -295,3 +295,18 @@ def test_verify_refuses_legacy_proposal_without_fingerprints(env):
     mp.write_text(json.dumps(meta))
     out = run(evolve.t_evolve_verify(env.ctx, {"pid": r["pid"]}))
     assert "REFUSED" in out and "legacy" in out
+
+
+
+def test_verify_rejects_proposal_worktree_changed_after_tests(env):
+    r = propose(env, [{"path": "pkg/__init__.py", "content": "VALUE = 2\\n"}])
+    assert r["passed"]
+    wt = Path(r["worktree"])
+    (wt / "pkg" / "__init__.py").write_text("VALUE = 99\\n")
+    subprocess.run(["git", "add", "-A"], cwd=wt, check=True)
+    subprocess.run(
+        ["git", "-c", "user.email=a@a", "-c", "user.name=a", "commit", "-qm", "post-test mutation"],
+        cwd=wt, check=True,
+    )
+    out = run(evolve.t_evolve_verify(env.ctx, {"pid": r["pid"]}))
+    assert "REFUSED" in out and "commit changed" in out

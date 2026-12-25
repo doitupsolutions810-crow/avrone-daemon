@@ -247,6 +247,7 @@ def test_memory_recall_never_exposes_restricted_records(data):
 
 @pytest.mark.parametrize("args", [
     {"min_confidence": True},
+    {"min_confidence": 10 ** 1000},
     {"min_confidence": 1.1},
     {"min_confidence": float("nan")},
     {"source_kind": "unknown"},
@@ -258,3 +259,19 @@ def test_memory_recall_never_exposes_restricted_records(data):
 def test_memory_recall_rejects_malformed_filters(data, args):
     out = call(agent(data, "Researcher-1"), "memory_recall", **args)
     assert out.startswith("ERROR:")
+
+
+def test_memory_recall_does_not_trust_unversioned_provenance_fields(data):
+    data.mkdir(parents=True, exist_ok=True)
+    path = data / "memory.jsonl"
+    legacy = {
+        "ns": memstore.agent_namespace("Researcher-1"),
+        "key": "legacy", "value": "keep private",
+        "ts": 10, "agent": "Researcher-1",
+        # These fields are not authoritative without memory_version=1.
+        "sensitivity": "public", "confidence": 1.0, "source_kind": "user",
+    }
+    path.write_text(json.dumps(legacy) + "\\n")
+    out = call(agent(data, "Researcher-1"), "memory_recall")
+    assert "legacy" in out
+    assert "[legacy; confidence=0.50; sensitivity=private]" in out

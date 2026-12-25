@@ -1,6 +1,6 @@
 # agent-robust report (hypothesis falsification campaign)
 
-- run: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/51728065017
+- run: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/51733480223
 - campaign exit: 1 (nonzero = at least one contract falsified: a DISCOVERY)
 
 ```text
@@ -15,6 +15,6 @@ Failing test case: test_runs_to_detect_detects_at_alpha(
 )
 
 You can reproduce this test case by temporarily adding @reproduce_failure('6.179.0', b'ACg+ES4L6CbWlSg/4AAAAAAAAA==') as a decorator on your test function
-1 failed, 17 passed in 3.37s
+1 failed, 17 passed in 2.34s
 ```
 NECESSARY: agent-robust falsified a pure contract (see falsifying examples above); fix the implementation or document the bound

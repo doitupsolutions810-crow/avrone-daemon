@@ -36,11 +36,25 @@ jobs:
         run: |
           git config user.name "avrone-regen-bot"
           git config user.email "avrone-regen-bot@users.noreply.github.com"
-          if ! git diff --quiet MASTER_PROMPT.md; then
+          # The agent-squad can publish to main while this gate is running. Rebase
+          # first, regenerate against the latest tree, and retry rejected pushes.
+          pushed=0
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git rebase FETCH_HEAD
+            python tools/make_master_prompt.py
             git add MASTER_PROMPT.md
-            git commit -m "Regenerate MASTER_PROMPT.md from live tree"
-            git push
-          fi
+            if ! git diff --cached --quiet; then
+              git commit -m "Regenerate MASTER_PROMPT.md from live tree"
+            fi
+            if git push origin HEAD:main; then
+              pushed=1
+              break
+            fi
+            echo "main moved while publishing MASTER_PROMPT.md (attempt $attempt/5)"
+            sleep "$attempt"
+          done
+          test "$pushed" = 1
       - name: Full gate
         run: |
           set +e

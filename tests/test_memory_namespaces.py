@@ -250,7 +250,9 @@ def test_memory_recall_never_exposes_restricted_records(data):
     {"min_confidence": 1.1},
     {"min_confidence": float("nan")},
     {"source_kind": "unknown"},
+    {"source_kind": []},
     {"sensitivity": "top-secret"},
+    {"sensitivity": {}},
     {"query": "x" * 4001},
 ])
 def test_memory_recall_rejects_malformed_filters(data, args):

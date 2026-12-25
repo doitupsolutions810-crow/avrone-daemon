@@ -61,6 +61,8 @@ def test_valid_asset_reference_allows_schema_optional_provenance():
     (reference(job_id=17), "job_id"),
     (reference(agent_id="x" * 81), "agent_id"),
     (reference(sensitivity="secret"), "sensitivity"),
+    (reference(sensitivity=[]), "sensitivity"),
+    (reference(provenance={1: "numeric key"}), "provenance keys"),
     (reference(unexpected="field"), "unknown"),
     (reference(provenance=[]), "provenance"),
     (reference(provenance={str(i): i for i in range(33)}), "provenance"),

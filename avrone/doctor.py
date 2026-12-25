@@ -152,23 +152,27 @@ def check_docker(runner: str, which: Callable[[str], str | None], env: Mapping[s
     sock = next((s for s in sockets if Path(s).exists()), None)
     endpoint = (f"DOCKER_HOST={redact_url(docker_host)}" if docker_host
                 else (f"socket {sock}" if sock else "no daemon socket found"))
-    if runner == "docker":
+    if runner in ("docker", "auto"):
+        label = f"AVRONE_RUNNER={runner}"
         if not binary:
-            return [Check("docker", FAIL, "AVRONE_RUNNER=docker but no `docker` CLI on PATH",
-                          "install the Docker CLI, or set AVRONE_RUNNER=local/auto")]
+            detail = (f"{label} requires the Docker CLI; automatic host-runner fallback is disabled"
+                      if runner == "auto" else f"{label} but no `docker` CLI on PATH")
+            hint = ("install the Docker CLI and configure a Docker daemon; select AVRONE_RUNNER=local "
+                    "only when host execution is intentionally accepted")
+            return [Check("docker", FAIL, detail, hint)]
         if not (docker_host or sock):
-            return [Check("docker", WARN, f"docker CLI at {binary} but {endpoint}",
-                          "mount /var/run/docker.sock or set DOCKER_HOST")]
-        out = [Check("docker", OK, f"docker CLI at {binary}; {endpoint}")]
+            detail = f"{label} has Docker CLI at {binary}, but {endpoint}"
+            return [Check("docker", WARN, detail,
+                          "start/mount the Docker daemon or configure DOCKER_HOST; auto mode will not "
+                          "fall back to the host runner")]
+        status = INFO if runner == "auto" else OK
+        detail = (f"{label} selects Docker only (no host fallback); CLI at {binary}; {endpoint}"
+                  if runner == "auto" else f"docker CLI at {binary}; {endpoint}")
+        out = [Check("docker", status, detail)]
         if sock and not docker_host and not os.access(sock, os.R_OK | os.W_OK):
             out.append(Check("docker.socket", WARN, f"{sock} not accessible by uid {_uid()}",
                              "add the AVRONE user to the socket's group (compose: group_add)"))
         return out
-    if runner == "auto":
-        picked = "docker" if binary else "local"
-        return [Check("docker", INFO, f"AVRONE_RUNNER=auto will pick {picked}"
-                      + (f" (docker CLI at {binary}; {endpoint}); falls back to local if it can't start"
-                         if binary else " (no docker CLI on PATH)"))]
     return [Check("docker", INFO, "not needed (AVRONE_RUNNER=local)")]
 
 
@@ -199,9 +203,10 @@ def run_doctor(settings: Any = None, *, env: Mapping[str, str] | None = None,
         checks.append(Check("runner", OK, f"AVRONE_RUNNER={runner}"))
     else:
         checks.append(Check("runner", FAIL, f"AVRONE_RUNNER={settings.runner!r} is not one of {', '.join(RUNNERS)}",
-                            "unknown values silently fall back to the local (unsandboxed) runner"))
+                            "choose auto/docker for fail-closed Docker execution, or local only when host execution is intentionally accepted"))
     checks.extend(check_docker(runner, which, env, sockets))
-    effective_local = runner == "local" or (runner == "auto" and not which("docker")) or runner not in RUNNERS
+    # PR #111: auto is Docker-only and unknown runners are rejected; only explicit local is host execution.
+    effective_local = runner == "local"
 
     # ---- toggles
     from .config import abs_read_allowed, self_changes_policy, self_evolve_denied, switch_word

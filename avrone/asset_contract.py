@@ -89,7 +89,8 @@ def validate_asset_reference(value: Any) -> dict[str, Any]:
             if item is not None and (not isinstance(item, str) or len(item) > limit):
                 raise AssetReferenceError(f"{field} must be text or null and at most {limit} characters")
 
-    if value["sensitivity"] not in SENSITIVITY:
+    sensitivity = value["sensitivity"]
+    if not isinstance(sensitivity, str) or sensitivity not in SENSITIVITY:
         raise AssetReferenceError("sensitivity is unsupported")
 
     if "provenance" in value:
@@ -97,6 +98,8 @@ def validate_asset_reference(value: Any) -> dict[str, Any]:
         if not isinstance(provenance, dict) or len(provenance) > 32:
             raise AssetReferenceError("provenance must be an object with at most 32 fields")
         for key, item in provenance.items():
+            if not isinstance(key, str):
+                raise AssetReferenceError("provenance keys must be strings")
             if item is not None and not isinstance(item, (str, int, float, bool)):
                 raise AssetReferenceError(f"provenance.{key} must be a JSON scalar")
             if isinstance(item, float) and not math.isfinite(item):

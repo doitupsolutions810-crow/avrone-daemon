@@ -18,12 +18,7 @@ def mk(monkeypatch, handler):
     monkeypatch.setenv("AVRONE_LLM_RETRIES", "2")
     monkeypatch.setenv("AVRONE_LLM_BACKOFF", "0")
     monkeypatch.delenv("AVRONE_LLM_FALLBACKS", raising=False)
-    gateway.HTTP_TRANSPORT = httpx.MockTransport(handler)
-    return gateway.Gateway(Settings())
-
-
-def teardown_function():
-    gateway.HTTP_TRANSPORT = None
+    return gateway.Gateway(Settings(), transport=httpx.MockTransport(handler))
 
 
 def capture(monkeypatch, messages, temperature=0.7):

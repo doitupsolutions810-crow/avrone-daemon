@@ -60,6 +60,7 @@ Avrone/
 │   ├── cli.py                   avrone-cli: run AVRONE headless from a terminal or a script.
 │   ├── codex.py                 Eternal CodeX: the event bus and the permanent agent action log.
 │   ├── config.py                AVRONE configuration, read from environment variables (or a .env file).
+│   ├── contracts.py             AVRONE adapter for the shared execution-envelope/1 contract.
 │   ├── ctxspawn.py              Context-rich sub-agent spawning (ctxspawn).
 │   ├── doctor.py                doctor: offline, read-only preflight of a node's hosting readiness.
 │   ├── evidence_pool.py         Bounded, provenance-aware pooling for Great Scale verification trials.
@@ -257,7 +258,7 @@ landed and the suite is green. End with what is still open.
 | `memory_list` | `{"limit"?: int}` | list the keys in your own persistent memory namespace, newest first (survives restarts). |
 | `memory_peek` | `{"limit"?: int, "prefix"?: str, "value_chars"?: int, "format"?: "text"/"json"}` | read-only: bounded view of YOUR OWN memory namespace: entry count vs cap, total bytes, newest/oldest save time and the newest entries with truncated, redacted v |
 | `memory_recall` | `{"query"?: str}` | recall persistent memories, ranked by keyword match (all recent if no query). |
-| `memory_save` | `{"key": str, "value": str}` | save a fact to persistent agent memory (Eternal CodeX); latest value per key wins. |
+| `memory_save` | `{"key": str, "value": str, "source_kind"?: str, "source_ref"?: str, "confidence"?: float, "sensitivity"?: str, "provenance"?: object}` | save a fact to persistent agent memory (Eternal CodeX); latest value per key wins. Source, confidence and sensitivity are retained as provenance. |
 | `memory_sync` | `{"scope"?: "agent"/"node", "keys"?: [str]}` | push your memory (scope agent) or this node's (scope node) to the PARENT fleet node over the signed gateway; it lands under fleet:<this-node>/<namespace> there. |
 | `osint_domain` | `{"host": str}` | aggregate one domain's public footprint (DNS, TLS, HTTP, certificate-transparency subdomains) into a single profile. Public data, one domain per call; no privat |
 | `osint_metrics` | `{}` | roll up recorded recon/OSINT activity from the action logs: counts per tool and top targets. |

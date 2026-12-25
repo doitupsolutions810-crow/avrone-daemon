@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from avrone.trial_contract import make_trial
-from avrone.trial_receiver import TrialStore
+from avrone.trial_receiver import TrialStore, TrialStoreError
 
 
 WORKER = """
@@ -227,3 +227,82 @@ def test_trusted_legacy_wal_database_and_sidecars_are_private_before_sqlite_conn
         )
     finally:
         holder.close()
+
+
+def test_preconnect_sidecar_normalizer_retries_a_changed_sqlite_sidecar(tmp_path, monkeypatch):
+    """A changing SQLite sidecar is re-sampled; it is not misclassified as a stable hardlink."""
+    directory = tmp_path / "private"
+    directory.mkdir(mode=0o700)
+    path = directory / "trials.sqlite3"
+    store = TrialStore(path)
+    sidecar = Path(str(path) + "-wal")
+    sidecar.write_bytes(b"sqlite-wal-placeholder")
+    sidecar.chmod(0o644)
+    database_identity = store._assert_database_file()
+
+    original_lstat = Path.lstat
+    sidecar_samples = 0
+
+    def lstat_with_one_transient_link_count(self):
+        nonlocal sidecar_samples
+        info = original_lstat(self)
+        if self == sidecar:
+            sidecar_samples += 1
+            if sidecar_samples == 1:
+                values = list(info)
+                values[3] = 2
+                return os.stat_result(values)
+        return info
+
+    monkeypatch.setattr(Path, "lstat", lstat_with_one_transient_link_count)
+    store._make_storage_private_before_sqlite(database_identity)
+    assert sidecar_samples >= 3
+    assert stat.S_IMODE(original_lstat(sidecar).st_mode) == 0o600
+
+
+def test_preconnect_sidecar_normalizer_still_rejects_a_stable_hardlink(tmp_path):
+    directory = tmp_path / "private"
+    directory.mkdir(mode=0o700)
+    path = directory / "trials.sqlite3"
+    store = TrialStore(path)
+    sidecar = Path(str(path) + "-wal")
+    sidecar.write_bytes(b"sqlite-wal-placeholder")
+    sidecar.chmod(0o600)
+    hardlink = Path(str(sidecar) + ".hardlink")
+    os.link(sidecar, hardlink)
+    with pytest.raises(TrialStoreError, match="regular single-link file"):
+        store._make_storage_private_before_sqlite(store._assert_database_file())
+
+
+def test_preflight_retries_sidecar_unlinked_after_descriptor_open(tmp_path, monkeypatch):
+    """An inode unlinked after open is retried, not mistaken for a hostile sidecar."""
+    from avrone import trial_receiver as receiver_module
+
+    store = TrialStore(tmp_path / "trial-race.sqlite3")
+    database = store.path
+    identity = store._database_identity
+    assert identity is not None
+    sidecar = Path(str(database) + "-wal")
+    sidecar.write_bytes(b"temporary wal placeholder")
+    sidecar.chmod(0o600)
+
+    real_open = receiver_module.os.open
+    real_fstat = receiver_module.os.fstat
+    opened_sidecars = set()
+
+    def open_then_track(path_arg, flags, *args, **kwargs):
+        fd = real_open(path_arg, flags, *args, **kwargs)
+        if os.fspath(path_arg) == str(sidecar):
+            opened_sidecars.add(fd)
+        return fd
+
+    def unlink_before_fstat(fd):
+        if fd in opened_sidecars:
+            opened_sidecars.remove(fd)
+            sidecar.unlink()
+        return real_fstat(fd)
+
+    monkeypatch.setattr(receiver_module.os, "open", open_then_track)
+    monkeypatch.setattr(receiver_module.os, "fstat", unlink_before_fstat)
+    store._make_storage_private_before_sqlite(identity)
+    assert not sidecar.exists()

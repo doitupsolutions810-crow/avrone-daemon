@@ -9,3 +9,7 @@ Crow OS is the canonical owner of the platform schemas. AVRONE vendors the execu
 - Invalid v1 rows are rejected; remote memory still lands only in `fleet:<sender>/<namespace>`, never in a local namespace.
 
 No new broker or database is required: the durable SQLite job queue and locked JSONL memory store remain authoritative.
+
+## Multimodal asset references
+
+Crow OS remains the canonical owner of `asset-reference/1`; AVRONE vendors `schemas/asset-reference-v1.schema.json` and validates references with the stdlib-only `avrone.asset_contract` adapter. The adapter checks the public metadata contract only. It does not dereference `storage_uri`, open arbitrary paths, or claim that the remote binary bytes have been verified. A consumer must use the owning service's authenticated content endpoint and its integrity checks.

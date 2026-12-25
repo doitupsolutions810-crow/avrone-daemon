@@ -205,7 +205,7 @@ def test_memory_recall_substring_in_value_and_empty_list(env):
     call(env, "memory_save", key="plan", value="xxqqzyy")
     call(env, "memory_save", key="other", value="nothing")
     out = call(env, "memory_recall", query="qqz")
-    assert out == "- plan: xxqqzyy"
+    assert out == "- plan [agent_run; confidence=0.50; sensitivity=private]: xxqqzyy"
 
 
 def test_artifact_save_name_errors(env):

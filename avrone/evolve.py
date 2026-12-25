@@ -1316,7 +1316,8 @@ async def t_evolve_verify(ctx: "AgentContext", args: dict[str, Any]) -> str:
         return f"REFUSED: proposal {pid} has no valid tested base commit."
     fingerprints = meta.get("source_hashes")
     files = meta.get("files")
-    if not isinstance(fingerprints, dict) or not fingerprints or not isinstance(files, list):
+    if (not isinstance(fingerprints, dict) or not fingerprints or not isinstance(files, list)
+            or any(not isinstance(item, str) or not item for item in files)):
         return f"REFUSED: proposal {pid} has no complete source-hash provenance; legacy proposals must be retested."
     if set(fingerprints) != set(files):
         return f"REFUSED: proposal {pid} source-hash manifest does not match its changed-file list."

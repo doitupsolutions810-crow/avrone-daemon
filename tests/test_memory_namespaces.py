@@ -271,7 +271,7 @@ def test_memory_recall_does_not_trust_unversioned_provenance_fields(data):
         # These fields are not authoritative without memory_version=1.
         "sensitivity": "public", "confidence": 1.0, "source_kind": "user",
     }
-    path.write_text(json.dumps(legacy) + "\\n")
+    path.write_text(json.dumps(legacy) + "\n")
     out = call(agent(data, "Researcher-1"), "memory_recall")
     assert "legacy" in out
     assert "[legacy; confidence=0.50; sensitivity=private]" in out

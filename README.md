@@ -2049,10 +2049,16 @@ curl -s localhost:8710/api/terminal -H "X-Admin-Token: $AVRONE_ADMIN_TOKEN" \
 
 ## Safety
 
-Agents run real commands. Prefer the Docker runner, keep `AVRONE_HOST=127.0.0.1`
-unless you put auth in front of it, set `AVRONE_ALLOW_NETWORK=false` or
-`AVRONE_AGENTS_CAN_SHELL=false` to tighten things, and leave `AVRONE_ADMIN_TOKEN`
-empty to turn the admin terminal off.
+Agents run real commands. `AVRONE_RUNNER=auto` is Docker-only and fails closed if Docker
+is unavailable or its health check fails; it never falls back to running agent commands
+on the daemon host. Set `AVRONE_RUNNER=local` only when host execution is explicitly
+accepted for development or a trusted environment. LocalRunner uses the daemon process's
+OS identity and is **not an isolation boundary**.
+
+For production, provision Docker and prefer per-agent isolation. Keep `AVRONE_HOST=127.0.0.1`
+unless you put authentication in front of it, set `AVRONE_ALLOW_NETWORK=false` and/or
+`AVRONE_AGENTS_CAN_SHELL=false` to tighten access, and leave `AVRONE_ADMIN_TOKEN` empty
+to disable the admin terminal.
 
 ## Tests
 

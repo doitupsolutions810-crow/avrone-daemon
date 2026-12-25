@@ -21,15 +21,23 @@ class AssetReferenceError(ValueError):
     """An asset reference does not satisfy the shared v1 contract."""
 
 
+_RFC3339_DATETIME = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt]"
+    r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+    r"(?:\\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$"
+)
+
+
 def _timestamp(value: Any) -> None:
-    if not isinstance(value, str) or not value or len(value) > 64:
-        raise AssetReferenceError("created_at must be an ISO-8601 timestamp")
+    if not isinstance(value, str) or len(value) > 64 or not _RFC3339_DATETIME.fullmatch(value):
+        raise AssetReferenceError("created_at must be an RFC 3339 date-time with timezone")
+    normalized = value[:-1] + "+00:00" if value[-1:] in {"Z", "z"} else value
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(normalized)
     except ValueError:
-        raise AssetReferenceError("created_at must be an ISO-8601 timestamp") from None
+        raise AssetReferenceError("created_at must be an RFC 3339 date-time with timezone") from None
     if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise AssetReferenceError("created_at must include a timezone")
+        raise AssetReferenceError("created_at must be an RFC 3339 date-time with timezone")
 
 
 def _uuid(value: Any, field: str) -> None:

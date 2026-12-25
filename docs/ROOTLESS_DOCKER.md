@@ -26,6 +26,8 @@ need to protect AVRONE itself.
    DOCKER_GID=1000
    AVRONE_DOCKER_SOCKET=/run/user/1000/docker.sock
    AVRONE_RUNNER=auto
+   AVRONE_AGENT_CONTAINER=persistent
+   AVRONE_ALLOW_NETWORK=false
    ```
 
 4. Start with `docker compose config --quiet`, then `docker compose up --build`
@@ -44,8 +46,12 @@ access to its socket can still control all containers and resources managed by
 that rootless daemon, inspect their configuration, and mount files accessible
 to that account. Use a dedicated host account, keep its home and secrets
 minimal, do not mount the socket into agent containers, keep the AVRONE API
-loopback-bound or authenticated, and prefer per-agent containers with no
-capabilities and bounded resources.
+loopback-bound or authenticated, and prefer `AVRONE_AGENT_CONTAINER=persistent` so each agent receives a
+long-lived container mounting only its own `/agent` directory. The mode drops
+all Linux capabilities, disables privilege escalation, and applies PID, memory
+and CPU limits. Set `AVRONE_ALLOW_NETWORK=true` only where outbound access is
+required. The alternative `AVRONE_AGENT_DOCKER_ISOLATE=1` creates a throwaway
+container per command; persistent mode takes precedence if both are enabled.
 
 This is not a Docker socket proxy or an API authorization layer. Do not expose
 the socket over TCP or to untrusted networks.

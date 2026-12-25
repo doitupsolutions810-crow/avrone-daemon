@@ -157,8 +157,12 @@ _MODEL_RE = re.compile(r"[\x21-\x7e]{1,200}")
 
 
 class Gateway:
-    def __init__(self, settings: Any):
+    def __init__(self, settings: Any, transport: httpx.AsyncBaseTransport | None = None):
         self.s = settings
+        # Instance-scoped injection prevents one in-process Gateway (or a test fixture)
+        # from replacing another Gateway's HTTP transport. The module global remains
+        # as a backwards-compatible fallback for existing embedders and tests.
+        self.transport = transport
         self.upstreams = parse_upstreams(settings)
         # round 79: a NaN cooldown kept a breaker open for good (now >= NaN is never true), and
         # 1e300 or inf did the same; a settings object that is not a Settings is bounded here too
@@ -184,8 +188,9 @@ class Gateway:
                 "temperature": safe_temperature(temperature)}
         url = up.base_url.rstrip("/") + "/chat/completions"
         kw: dict[str, Any] = {"timeout": self.s.llm_timeout}
-        if HTTP_TRANSPORT is not None:
-            kw["transport"] = HTTP_TRANSPORT
+        transport = self.transport if self.transport is not None else HTTP_TRANSPORT
+        if transport is not None:
+            kw["transport"] = transport
         if is_loopback_url(url):
             kw["trust_env"] = False  # a local Ollama/LM Studio is never reached through HTTP(S)_PROXY
         async with httpx.AsyncClient(**kw) as client:

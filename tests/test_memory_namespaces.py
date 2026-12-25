@@ -208,3 +208,97 @@ def test_invalid_versioned_memory_row_is_ignored_but_legacy_still_loads(data):
     store = memstore.MemoryStore(data / "memory.jsonl")
     assert "legacy" in store.load("builder")
     assert "broken" not in store.load("builder")
+
+
+def test_memory_recall_uses_confidence_and_provenance_filters(data):
+    ctx = agent(data, "Researcher-1")
+    call(ctx, "memory_save", key="low", value="python benchmark result",
+         source_kind="import", confidence=0.2, sensitivity="private")
+    call(ctx, "memory_save", key="high", value="python benchmark result",
+         source_kind="agent_run", confidence=0.95, sensitivity="private")
+    call(ctx, "memory_save", key="public", value="python public note",
+         source_kind="user", confidence=0.8, sensitivity="public")
+    out = call(ctx, "memory_recall", query="python")
+    assert out.index("high") < out.index("low")
+    assert "confidence=0.95" in out
+    assert "confidence=0.20" in out
+
+    high_only = call(ctx, "memory_recall", query="python", min_confidence=0.9)
+    assert "high" in high_only and "low" not in high_only
+    agent_only = call(ctx, "memory_recall", query="python", source_kind="agent_run")
+    assert "high" in agent_only and "public" not in agent_only
+    public_only = call(ctx, "memory_recall", query="python", sensitivity="public")
+    assert "public" in public_only and "high" not in public_only
+
+
+def test_memory_recall_never_exposes_restricted_records(data):
+    ctx = agent(data, "Researcher-1")
+    call(ctx, "memory_save", key="safe", value="ordinary finding",
+         source_kind="agent_run", sensitivity="private")
+    call(ctx, "memory_save", key="classified", value="restricted finding",
+         source_kind="system", sensitivity="restricted")
+    out = call(ctx, "memory_recall")
+    assert "ordinary finding" in out
+    assert "restricted finding" not in out and "classified" not in out
+    assert "restricted memories cannot be recalled" in call(
+        ctx, "memory_recall", sensitivity="restricted"
+    )
+
+
+@pytest.mark.parametrize("args", [
+    {"min_confidence": True},
+    {"min_confidence": 10 ** 1000},
+    {"min_confidence": 1.1},
+    {"min_confidence": float("nan")},
+    {"source_kind": "unknown"},
+    {"source_kind": []},
+    {"sensitivity": "top-secret"},
+    {"sensitivity": {}},
+    {"query": "x" * 4001},
+])
+def test_memory_recall_rejects_malformed_filters(data, args):
+    out = call(agent(data, "Researcher-1"), "memory_recall", **args)
+    assert out.startswith("ERROR:")
+
+
+def test_memory_recall_does_not_trust_unversioned_provenance_fields(data):
+    data.mkdir(parents=True, exist_ok=True)
+    path = data / "memory.jsonl"
+    legacy = {
+        "ns": memstore.agent_namespace("Researcher-1"),
+        "key": "legacy", "value": "keep private",
+        "ts": 10, "agent": "Researcher-1",
+        # These fields are not authoritative without memory_version=1.
+        "sensitivity": "public", "confidence": 1.0, "source_kind": "user",
+    }
+    path.write_text(json.dumps(legacy) + "\n")
+    out = call(agent(data, "Researcher-1"), "memory_recall")
+    assert "legacy" in out
+    assert "[legacy; confidence=0.50; sensitivity=private]" in out
+
+
+@pytest.mark.parametrize("field,value", [
+    ("source_kind", []),
+    ("source_kind", {}),
+    ("sensitivity", []),
+    ("sensitivity", {}),
+])
+def test_versioned_memory_rows_with_unhashable_provenance_are_ignored(data, field, value):
+    data.mkdir(parents=True, exist_ok=True)
+    path = data / "memory.jsonl"
+    record = {
+        "memory_version": memstore.MEMORY_VERSION,
+        "record_id": "123e4567-e89b-12d3-a456-426614174000",
+        "ns": "builder",
+        "key": "malformed",
+        "value": "must not crash the loader",
+        "ts": 10,
+        "source_kind": "agent_run",
+        "confidence": 0.5,
+        "sensitivity": "private",
+        "provenance": {},
+    }
+    record[field] = value
+    path.write_text(json.dumps(record) + "\\n")
+    # A malformed foreign/persisted record is ignored; it cannot crash recall.
+    assert memstore.MemoryStore(path).load("builder") == {}

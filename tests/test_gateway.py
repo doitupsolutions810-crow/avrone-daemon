@@ -8,8 +8,7 @@ def mk(settings_env, monkeypatch, handler):
     for k, v in settings_env.items():
         monkeypatch.setenv(k, v)
     s = Settings()
-    gateway.HTTP_TRANSPORT = httpx.MockTransport(handler)
-    return gateway.Gateway(s)
+    return gateway.Gateway(s, transport=httpx.MockTransport(handler))
 
 
 def teardown_function():

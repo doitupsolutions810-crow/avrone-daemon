@@ -16,8 +16,7 @@ def mk(monkeypatch, handler, **env):
     monkeypatch.delenv("AVRONE_LLM_FALLBACKS", raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
-    gateway.HTTP_TRANSPORT = httpx.MockTransport(handler)
-    return gateway.Gateway(Settings())
+    return gateway.Gateway(Settings(), transport=httpx.MockTransport(handler))
 
 
 def teardown_function():
@@ -123,3 +122,23 @@ def test_all_open_breakers_still_try(monkeypatch):
         u.open_until = 1e18
     assert asyncio.run(g.chat(MSG)) == "revived"
     assert g.upstreams[0].status()["state"] == "closed"  # success resets the breaker
+
+
+def test_gateway_instances_keep_their_own_http_transports(monkeypatch):
+    """Concurrent gateways must not share a mutable module-global mock transport."""
+    settings = Settings()
+    monkeypatch.setenv("AVRONE_LLM_MODE", "live")
+    monkeypatch.setenv("AVRONE_PROVIDER", "xai")
+    monkeypatch.setenv("AVRONE_LLM_API_KEY", "k")
+    monkeypatch.setenv("AVRONE_LLM_RETRIES", "1")
+    monkeypatch.setenv("AVRONE_LLM_BACKOFF", "0")
+    settings = Settings()
+
+    gateway.HTTP_TRANSPORT = httpx.MockTransport(lambda req: reply("wrong-global"))
+    one = gateway.Gateway(settings, transport=httpx.MockTransport(lambda req: reply("one")))
+    two = gateway.Gateway(settings, transport=httpx.MockTransport(lambda req: reply("two")))
+
+    async def both():
+        return await asyncio.gather(one.chat(MSG), two.chat(MSG))
+
+    assert asyncio.run(both()) == ["one", "two"]

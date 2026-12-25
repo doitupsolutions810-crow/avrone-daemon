@@ -19,6 +19,7 @@ import contextlib
 import contextvars
 import html as _html
 import json
+import math
 import os
 import re
 
@@ -841,31 +842,103 @@ def _tokens(s: str) -> set[str]:
 
 @off_loop
 async def t_memory_recall(ctx: "AgentContext", args: dict[str, Any]) -> str:
+    """Recall this agent's own non-restricted memory, with provenance-aware ranking."""
+    raw_query = args.get("query", "")
+    if raw_query is not None and not isinstance(raw_query, str):
+        return "ERROR: query must be text"
+    query = (raw_query or "").strip()
+    if len(query) > 4000:
+        return "ERROR: query is longer than 4000 characters"
+
+    source_kind = args.get("source_kind")
+    if source_kind is not None and (
+            not isinstance(source_kind, str) or source_kind not in memstore.MEMORY_SOURCE_KINDS):
+        return "ERROR: source_kind is not supported"
+    raw_min_confidence = args.get("min_confidence", 0)
+    try:
+        min_confidence = float(raw_min_confidence)
+    except (TypeError, ValueError, OverflowError):
+        return "ERROR: min_confidence must be between 0 and 1"
+    if (isinstance(raw_min_confidence, bool)
+            or not isinstance(raw_min_confidence, (int, float))
+            or not math.isfinite(min_confidence)
+            or not 0 <= min_confidence <= 1):
+        return "ERROR: min_confidence must be between 0 and 1"
+    sensitivity = args.get("sensitivity")
+    # Restricted entries are deliberately unavailable to agent prompt context.
+    if sensitivity == "restricted":
+        return "ERROR: restricted memories cannot be recalled into agent context"
+    if sensitivity is not None and (
+            not isinstance(sensitivity, str)
+            or sensitivity not in {"public", "internal", "private"}):
+        return "ERROR: sensitivity must be public, internal, or private"
+
     mem = load_memory(_mem_file(ctx), _mem_ns(ctx))
-    query = str(args.get("query", "") or "").strip()
-    recs = list(mem.values())
+    recs: list[tuple[dict[str, Any], str, float, str]] = []
+    for record in mem.values():
+        # Legacy v0 rows are never allowed to self-assign a higher trust level
+        # through stray keys; they are private with neutral confidence.
+        if record.get("memory_version") == memstore.MEMORY_VERSION:
+            record_sensitivity = record.get("sensitivity", "private")
+            record_source = record.get("source_kind", "legacy")
+            raw_confidence = record.get("confidence", 0.5)
+            try:
+                confidence = float(raw_confidence)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if (isinstance(raw_confidence, bool)
+                    or not isinstance(raw_confidence, (int, float))
+                    or not math.isfinite(confidence) or not 0 <= confidence <= 1):
+                continue
+        else:
+            record_sensitivity, record_source, confidence = "private", "legacy", 0.5
+        if record_sensitivity == "restricted":
+            continue
+        if sensitivity is not None and record_sensitivity != sensitivity:
+            continue
+        if source_kind is not None and record_source != source_kind:
+            continue
+        if confidence < min_confidence:
+            continue
+        recs.append((record, record_source, confidence, record_sensitivity))
+
     if query:
         qt = _tokens(query)
         ql = query.lower()
         scored = []
-        for r in recs:
-            k, v = str(r["key"]).lower(), str(r.get("value", "")).lower()
-            score = 3 * len(qt & _tokens(k)) + len(qt & _tokens(v))
-            if ql in k:
-                score += 5
-            elif ql in v:
-                score += 2
-            if score > 0:
-                scored.append((score, r.get("ts", 0), r))
-        scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
-        recs = [r for _, _, r in scored]
+        for record, record_source, confidence, record_sensitivity in recs:
+            key = str(record["key"]).lower()
+            value = str(record.get("value", "")).lower()
+            lexical = 3 * len(qt & _tokens(key)) + len(qt & _tokens(value))
+            if ql in key:
+                lexical += 5
+            elif ql in value:
+                lexical += 2
+            if lexical > 0:
+                # Confidence boosts a lexical match by up to 2x; it never creates a match.
+                score = lexical * (1.0 + confidence)
+                scored.append((score, record.get("ts", 0),
+                               (record, record_source, confidence, record_sensitivity)))
+        scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        recs = [entry for _, _, entry in scored]
     else:
-        recs.sort(key=lambda r: r.get("ts", 0), reverse=True)
-    # Keep local per-agent memory first; Iris is an optional owner-scoped semantic supplement.
-    out = [f"- {_tsesc(r['key'])}: {_tsesc(str(r.get('value', ''))[:1000], keep=chr(9))}"
-           for r in recs[:20]]
+        recs.sort(key=lambda entry: entry[0].get("ts", 0), reverse=True)
+
+    out = [
+        f"- {_tsesc(record['key'])} "
+        f"[{record_source}; confidence={confidence:.2f}; sensitivity={record_sensitivity}]: "
+        f"{_tsesc(str(record.get('value', ''))[:1000], keep=chr(9))}"
+        for record, record_source, confidence, record_sensitivity in recs[:20]
+    ]
+
+    # Iris is a separate owner-scoped semantic store whose historical records do not
+    # yet carry this contract's per-record sensitivity. Do not merge it into filtered
+    # or restricted-aware recall until that adapter can prove equivalent metadata.
+    has_restricted = any(r.get("sensitivity") == "restricted" for r in mem.values())
     iris_text = ""
-    if query:
+    iris_unclassified_opt_in = os.getenv("AVRONE_IRIS_AGENT_RECALL_UNCLASSIFIED", "").strip().lower() in {"1", "true", "yes", "on"}
+    if (query and iris_unclassified_opt_in and not has_restricted
+            and source_kind is None and sensitivity is None and raw_min_confidence == 0):
         try:
             from .iris_memory import recall_prompt
             iris_text = recall_prompt(query)
@@ -874,7 +947,7 @@ async def t_memory_recall(ctx: "AgentContext", args: dict[str, Any]) -> str:
     if iris_text:
         if out:
             out.append("")
-        out.extend(["Redis Iris long-term memories (owner-scoped; asynchronously extracted):", iris_text])
+        out.extend(["Redis Iris long-term memories (owner-scoped; sensitivity metadata not yet federated):", iris_text])
     if out:
         return "\n".join(out)
     return f"No memories match {query!r}." if query else "No memories saved yet."
@@ -1688,8 +1761,8 @@ EXTRA_TOOLS: list[tuple[str, str, str, Any]] = [
      '{"args": str}', t_git),
     ("memory_save", "save a fact to persistent agent memory (Eternal CodeX); latest value per key wins. Source, confidence and sensitivity are retained as provenance.",
      '{"key": str, "value": str, "source_kind"?: str, "source_ref"?: str, "confidence"?: float, "sensitivity"?: str, "provenance"?: object}', t_memory_save),
-    ("memory_recall", "recall persistent memories, ranked by keyword match (all recent if no query).",
-     '{"query"?: str}', t_memory_recall),
+    ("memory_recall", "recall your own non-restricted persistent memories. Keyword matches are confidence-ranked; filter by source_kind, min_confidence, or sensitivity.",
+     '{"query"?: str, "source_kind"?: str, "min_confidence"?: float, "sensitivity"?: "public"|"internal"|"private"}', t_memory_recall),
     ("memory_list", "list the keys in your own persistent memory namespace, newest first (survives restarts).",
      '{"limit"?: int}', t_memory_list),
     ("memory_sync", "push your memory (scope agent) or this node's (scope node) to the PARENT fleet node over the signed gateway; it lands under fleet:<this-node>/<namespace> there.",

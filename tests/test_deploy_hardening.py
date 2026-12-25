@@ -52,7 +52,13 @@ def test_compose_defaults_locked_down_but_compatible():
     # unchanged contract: build, env_file, volumes, host gateway
     assert svc["build"] == "." and svc["env_file"] == ".env"
     assert "./data:/srv/data" in svc["volumes"]
-    assert "/var/run/docker.sock:/var/run/docker.sock" in svc["volumes"]
+    socket_mounts = [
+        mount for mount in svc["volumes"]
+        if isinstance(mount, dict) and mount.get("target") == "/var/run/docker.sock"
+    ]
+    assert len(socket_mounts) == 1
+    assert socket_mounts[0]["source"] == "${AVRONE_DOCKER_SOCKET:-/var/run/docker.sock}"
+    assert socket_mounts[0]["bind"]["create_host_path"] is False
     assert svc["extra_hosts"] == ["host.docker.internal:host-gateway"]
 
 

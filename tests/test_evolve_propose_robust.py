@@ -299,10 +299,10 @@ def test_verify_refuses_legacy_proposal_without_fingerprints(env):
 
 
 def test_verify_rejects_proposal_worktree_changed_after_tests(env):
-    r = propose(env, [{"path": "pkg/__init__.py", "content": "VALUE = 2\\n"}])
+    r = propose(env, [{"path": "pkg/__init__.py", "content": "VALUE = 2\n"}])
     assert r["passed"]
     wt = Path(r["worktree"])
-    (wt / "pkg" / "__init__.py").write_text("VALUE = 99\\n")
+    (wt / "pkg" / "__init__.py").write_text("VALUE = 99\n")
     subprocess.run(["git", "add", "-A"], cwd=wt, check=True)
     subprocess.run(
         ["git", "-c", "user.email=a@a", "-c", "user.name=a", "commit", "-qm", "post-test mutation"],

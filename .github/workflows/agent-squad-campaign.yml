@@ -2,8 +2,7 @@ name: Agent squad campaign
 on:
   push:
     branches: [main]
-    # Agent-generated reports are outputs of this workflow, not new campaign inputs.
-    # Ignore report-only commits to prevent an infinite push -> campaign -> report loop.
+    # Reports are outputs; publishing them by PR must not start another campaign.
     paths-ignore:
       - "docs/agent-reports/**"
       - "docs/agent-collusion.md"
@@ -11,7 +10,8 @@ on:
     - cron: "0 6 * * *"
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
+  actions: read
 concurrency:
   group: agent-squad-campaign
   cancel-in-progress: false
@@ -43,7 +43,7 @@ jobs:
           set +e
           pytest -q -m integration > /tmp/edge_int.log 2>&1
           echo $? > /tmp/edge_int.exit
-      - name: Publish agent-edge report
+      - name: Assemble agent-edge report
         if: always()
         run: |
           mkdir -p docs/agent-reports
@@ -51,31 +51,27 @@ jobs:
             echo "# agent-edge report (ordering + integration edges)"
             echo
             echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            echo "- seeded run A exit: $(cat /tmp/edge_a.exit), seeded run B exit: $(cat /tmp/edge_b.exit), integration exit: $(cat /tmp/edge_int.exit)"
+            echo "- seeded run A exit: $(cat /tmp/edge_a.exit 2>/dev/null || echo n/a), seeded run B exit: $(cat /tmp/edge_b.exit 2>/dev/null || echo n/a), integration exit: $(cat /tmp/edge_int.exit 2>/dev/null || echo n/a)"
             echo
             for f in /tmp/edge_a.log /tmp/edge_b.log /tmp/edge_int.log; do
-              echo "## $(basename $f)"
-              echo '```text'
+              echo "## $(basename "$f")"
+              echo ' ```text'
               grep -E '^FAILED|^ERROR' "$f" 2>/dev/null || true
               tail -n 4 "$f" 2>/dev/null || true
-              echo '```'
+              echo ' ```'
               if grep -qE '^FAILED|^ERROR' "$f" 2>/dev/null; then
-                echo "NECESSARY: order/integration edge exposed in $(basename $f) (see FAILED lines above)"
+                echo "NECESSARY: order/integration edge exposed in $(basename "$f") (see FAILED lines above)"
               fi
               echo
             done
           } > docs/agent-reports/agent-edge.md
-          git config user.name "crow-agent-squad"
-          git config user.email "crow-agent-squad@users.noreply.github.com"
-          git add docs/agent-reports/agent-edge.md
-          if git diff --cached --quiet; then
-            echo "No report changes to publish."
-            exit 0
-          fi
-          # Commit first so the worktree is clean before rebasing on concurrent report jobs.
-          git commit -m "agent-edge report"
-          git pull --rebase origin main
-          git push
+      - name: Upload agent-edge report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-edge-report
+          path: docs/agent-reports/agent-edge.md
+          retention-days: 14
   agent-robust:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -93,7 +89,7 @@ jobs:
           set +e
           pytest -q tools/agent_robust_fuzz.py > /tmp/robust.log 2>&1
           echo $? > /tmp/robust.exit
-      - name: Publish agent-robust report
+      - name: Assemble agent-robust report
         if: always()
         run: |
           mkdir -p docs/agent-reports
@@ -101,35 +97,41 @@ jobs:
             echo "# agent-robust report (hypothesis falsification campaign)"
             echo
             echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            echo "- campaign exit: $(cat /tmp/robust.exit) (nonzero = at least one contract falsified: a DISCOVERY)"
+            echo "- campaign exit: $(cat /tmp/robust.exit 2>/dev/null || echo n/a) (nonzero = at least one contract falsified: a DISCOVERY)"
             echo
-            echo '```text'
+            echo ' ```text'
             grep -E "^Falsifying|^FAILED|^ERROR|assert" /tmp/robust.log 2>/dev/null | head -n 80 || true
             tail -n 8 /tmp/robust.log 2>/dev/null || true
-            echo '```'
-            if [ "$(cat /tmp/robust.exit)" != "0" ]; then
+            echo ' ```'
+            if [ "$(cat /tmp/robust.exit 2>/dev/null || echo n/a)" != "0" ]; then
               echo "NECESSARY: agent-robust falsified a pure contract (see falsifying examples above); fix the implementation or document the bound"
             fi
           } > docs/agent-reports/agent-robust.md
-          git config user.name "crow-agent-squad"
-          git config user.email "crow-agent-squad@users.noreply.github.com"
-          git add docs/agent-reports/agent-robust.md
-          if git diff --cached --quiet; then
-            echo "No report changes to publish."
-            exit 0
-          fi
-          # Commit first so the worktree is clean before rebasing on concurrent report jobs.
-          git commit -m "agent-robust report"
-          git pull --rebase origin main
-          git push
+      - name: Upload agent-robust report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-robust-report
+          path: docs/agent-reports/agent-robust.md
+          retention-days: 14
   agent-collusion:
     needs: [agent-edge, agent-robust]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
         with: { ref: main }
+      - name: Download agent reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: agent-*-report
+          path: docs/agent-reports
+          merge-multiple: true
       - name: Collude
         run: |
           python3 - <<'PY'
@@ -159,16 +161,25 @@ jobs:
           os.makedirs("docs", exist_ok=True)
           open("docs/agent-collusion.md", "w", encoding="utf-8").write("\n".join(lines) + "\n")
           PY
-      - name: Publish collusion
-        if: always()
-        run: |
-          git config user.name "crow-agent-squad"
-          git config user.email "crow-agent-squad@users.noreply.github.com"
-          git add docs/agent-collusion.md
-          if git diff --cached --quiet; then
-            echo "No collusion report changes to publish."
-            exit 0
-          fi
-          git commit -m "agent collusion synthesis"
-          git pull --rebase origin main
-          git push
+      - name: Publish generated reports through a PR
+        id: generated-pr
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/agent-squad-reports
+          base: main
+          delete-branch: false
+          commit-message: "Update agent squad reports"
+          title: "Update agent squad reports"
+          body: |
+            Automated report update from the seeded ordering/integration and falsification campaigns.
+            These reports are proposed as a PR rather than pushed directly to protected `main`.
+          add-paths: |
+            docs/agent-reports/agent-edge.md
+            docs/agent-reports/agent-robust.md
+            docs/agent-collusion.md
+      - name: Dispatch required CI for generated report PR
+        if: steps.generated-pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run ci.yml --ref automation/agent-squad-reports

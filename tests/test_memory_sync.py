@@ -94,8 +94,8 @@ def sync(fm, name="Builder-1", **args):
 def test_valid_push_merges_under_sender_namespace(pair, monkeypatch):
     edge, router = pair
     store(router).save("builder", "db", "router's own choice")  # receiver's own namespace
-    store(edge).save("builder", "db", "edge found: sqlite", agent="Builder-1")
-    store(edge).save("builder", "port", "8080", agent="Builder-1")
+    store(edge).save("builder", "db", "edge found: sqlite", agent="Builder-1", run_id="run-edge")
+    store(edge).save("builder", "port", "8080", agent="Builder-1", run_id="run-edge")
     store(edge).save("other", "secret-ish", "not mine to send", agent="Other-1")
     monkeypatch.setattr(fleet_mod, "HTTP_TRANSPORT", transport_to(router))
     out = sync(edge)
@@ -104,6 +104,12 @@ def test_valid_push_merges_under_sender_namespace(pair, monkeypatch):
     assert spaces["builder"]["db"]["value"] == "router's own choice"  # never overwritten
     remote = spaces["fleet:edge/builder"]
     assert remote["db"]["value"] == "edge found: sqlite" and remote["db"]["source"] == "edge"
+    local = store(edge).load("builder")["db"]
+    assert remote["db"]["memory_version"] == 1
+    assert remote["db"]["record_id"] == local["record_id"]
+    assert remote["db"]["source_kind"] == "agent_run"
+    assert remote["db"]["run_id"] == "run-edge"
+    assert remote["db"]["sensitivity"] == "private"
     assert set(remote) == {"db", "port"} and "fleet:edge/other" not in spaces  # scope=agent only
     merges = [c for c in router.core.codex.emit.call_args_list if c.args[1] == "fleet.memory.merge"]
     assert len(merges) == 1 and merges[0].kwargs["sender"] == "edge"
@@ -298,3 +304,17 @@ def test_server_endpoint_is_gateway_protected(pair, monkeypatch):
     assert run(go()) == {"unsigned": 401, "badsig": 401, "allow": 403, "ok": 200, "merged": 1,
                          "replay": 401, "badbody": 400}
     assert store(router).load("fleet:edge/builder")["db"]["value"] == "v"
+
+
+def test_malformed_versioned_memory_provenance_is_rejected(pair):
+    _, router = pair
+    result = router.receive_memory({
+        "from": "edge", "capability": "memory:sync",
+        "entries": [{
+            "ns": "builder", "key": "poison", "value": "x", "ts": 5,
+            "memory_version": 1, "record_id": "not-a-uuid",
+            "source_kind": "agent_run", "confidence": 0.5, "sensitivity": "private",
+        }],
+    })
+    assert result["rejected"] == 1 and result["merged"] == 0
+    assert "fleet:edge/builder" not in store(router).namespaces()

@@ -153,3 +153,22 @@ On main, most recent CI workflow run: https://github.com/doitupsolutions810-crow
 Note: companion workflow `.github/workflows/squad-round-notify.yml` failed on the same push (run 814, conclusion failure, no jobs started — known account-wide no-runner / provisioning fault), but this is not the primary CI workflow under examination. No runs are queued or in progress.
 
 **Status: CI green on descent/xcv-trust-gates with real runners.** Report success and recommend pausing this automation. No force-push. Do not delete branches.
+
+## CI Status Check 2026-12-25T22:15Z (head 8be09cf9)
+
+Most recent CI workflow run on branch `descent/xcv-trust-gates`: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/51848093544 (run 3070, SHA 8be09cf9c9c3db5a7ea1635e191c8c9323d25976) completed with conclusion **success**.
+
+Jobs completed with real runners assigned:
+- test (3.12): runner_id 1000019016, runner_name "GitHub Actions 1000019016"
+- test (3.11): runner_id 1000019017, runner_name "GitHub Actions 1000019017"
+- docker-verify: runner_id 1000019018, runner_name "GitHub Actions 1000019018"
+
+No runner ID zero, blank name, or logs 404 observed. All steps succeeded, including checkout, pytest tests, image build, and docker-verify (which executed Verify.sh as non-root).
+
+Verify.sh exists at the repo root on the branch. The docker-verify job is present in .github/workflows/ci.yml (runs-on ubuntu-24.04; builds image and runs Verify.sh).
+
+On main, most recent CI workflow run: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/51799210504 (run 3059, SHA 3dc19a6a04bb678a10b801d7d707797146358bd2) completed with conclusion **success**.
+
+Note: companion workflow `.github/workflows/squad-round-notify.yml` failed on the same push (run 815, conclusion failure, no jobs started — known account-wide no-runner / provisioning fault), but this is not the primary CI workflow under examination. No runs are queued or in progress.
+
+**Status: CI green on descent/xcv-trust-gates with real runners.** Report success and recommend pausing this automation. No force-push. Do not delete branches.

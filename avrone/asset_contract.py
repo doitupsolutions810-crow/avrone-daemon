@@ -14,7 +14,7 @@ from typing import Any
 ASSET_REFERENCE_VERSION = "asset-reference/1"
 SENSITIVITY = {"public", "internal", "private", "restricted"}
 MAX_ASSET_BYTES = 1_099_511_627_776
-_SHA256 = re.compile(r"^[a-f0-9]{64}\\Z")
+_SHA256 = re.compile(r"^[a-f0-9]{64}\Z")
 
 
 class AssetReferenceError(ValueError):
@@ -24,7 +24,7 @@ class AssetReferenceError(ValueError):
 _RFC3339_DATETIME = re.compile(
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt]"
     r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
-    r"(?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$"
+    r"(?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])\Z"
 )
 
 

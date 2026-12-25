@@ -400,3 +400,47 @@ def test_two_queues_heartbeat_fencing_across_files(qpath):
         assert await q2.extend(jid, b["token"])
         await q1.close(); await q2.close()
     run(go())
+
+
+# ------------------------------------------------------------------ platform execution envelope
+
+def test_enqueue_persists_a_valid_execution_envelope(qpath):
+    async def go():
+        q = JobQueue(qpath)
+        jid = await q.enqueue(
+            "agent_execution",
+            {"objective": "inspect the running node", "input": {"safe": True}},
+            execution={
+                "agent_id": "researcher",
+                "runtime": "avrone",
+                "mode": "squad",
+                "requested_model": "qwen2.5:3b",
+                "parent_job_id": "parent-42",
+                "resources": {"cpu_limit": 1.5, "memory_mb": 1024},
+                "idempotency_key": "task-abc",
+            },
+        )
+        claimed = await q.claim()
+        await q.close()
+        return jid, claimed
+    jid, claimed = run(go())
+    env = claimed["payload"]["execution"]
+    assert claimed["id"] == jid == env["job_id"]
+    assert env["contract_version"] == "execution-envelope/1"
+    assert env["runtime"] == "avrone" and env["agent_id"] == "researcher"
+    assert env["parent_job_id"] == "parent-42" and env["resources"]["memory_mb"] == 1024
+    assert env["trace_id"] and env["created_at"]
+
+
+def test_enqueue_rejects_invalid_execution_envelope_without_inserting(qpath):
+    async def go():
+        q = JobQueue(qpath)
+        try:
+            with pytest.raises(ValueError, match="invalid execution envelope"):
+                await q.enqueue("agent_execution", {"objective": "bad"},
+                                execution={"runtime": "not-a-runtime"})
+            stats = await q.stats()
+            return stats
+        finally:
+            await q.close()
+    assert run(go()) == {}

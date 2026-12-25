@@ -373,8 +373,13 @@ def _source_fingerprints(wt: Path, edits: list) -> dict[str, str | None]:
         rel = edit["path"]
         target = _in_repo(wt, rel)
         if target.exists():
+            # Directory targets are rejected by _apply_edits, which also reports the
+            # successfully visited prefix of the edit list. They are not source files
+            # and therefore have no pre-edit source fingerprint to record.
+            if target.is_dir():
+                continue
             if not target.is_file():
-                raise ValueError(f"edit target is a directory or not a regular file: {rel}")
+                raise ValueError(f"edit target is not a regular file: {rel}")
             fingerprints[rel] = hashlib.sha256(target.read_bytes()).hexdigest()
         else:
             fingerprints[rel] = None

@@ -271,6 +271,8 @@ class JobQueue:
             raise ValueError("job payload must be an object")
         if execution is not None:
             from .contracts import ExecutionContractError, build_execution_envelope
+            if not isinstance(execution, dict):
+                raise ValueError("execution options must be an object")
             objective = execution.get("objective", payload.get("objective"))
             if not isinstance(objective, str):
                 raise ValueError("execution objective is required")
@@ -281,7 +283,7 @@ class JobQueue:
             except ExecutionContractError as error:
                 raise ValueError(f"invalid execution envelope: {error}") from None
             payload = {**payload, "execution": envelope}
-        body = json.dumps(payload, allow_nan=False)  # an unserializable payload fails HERE, to the caller, not in a worker
+        body = json.dumps(payload)  # an unserializable payload fails HERE, to the caller, not in a worker
         # round 164b: no size cap let one enqueue store a 50 MB row that every claim/get/list then loaded
         if len(body) > PAYLOAD_MAX_BYTES:
             raise ValueError(f"job payload is {len(body)} bytes, over the {PAYLOAD_MAX_BYTES} byte limit")

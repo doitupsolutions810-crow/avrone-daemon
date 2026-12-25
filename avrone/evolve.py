@@ -10,7 +10,7 @@ Guardrails, by construction:
 
 Tools: evolve_propose, evolve_loop (bounded multi-iteration), evolve_start / evolve_cancel (the same
        loop as a background task), evolve_status, evolve_diff, evolve_list, evolve_accept (branch only),
-       evolve_reset, evolve_skill_propose (a NEW skills/<name>/SKILL.md through the same gate),
+       evolve_reset, evolve_verify (pre-promotion source fingerprint check), evolve_skill_propose (a NEW skills/<name>/SKILL.md through the same gate),
        evolve_history (finished-loop summaries).
 Env: AVRONE_REPO_DIR (repo root), AVRONE_SELF_EVOLVE=allow|deny (default allow; also checked between
      iterations, so flipping it to deny stops a running loop), AVRONE_EVOLVE_TEST_CMD (default: python -m pytest -q),
@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from .textsafe import escape as _tsesc  # round 148: echoed loop ids shown escaped
 import asyncio
+import hashlib
 import json
 import uuid
 import math
@@ -365,6 +366,21 @@ def _edits_shape_error(edits: Any) -> str | None:
     return None
 
 
+def _source_fingerprints(wt: Path, edits: list) -> dict[str, str | None]:
+    """SHA-256 of every touched path BEFORE edits; None means the path did not exist."""
+    fingerprints: dict[str, str | None] = {}
+    for edit in edits:
+        rel = edit["path"]
+        target = _in_repo(wt, rel)
+        if target.exists():
+            if not target.is_file():
+                raise ValueError(f"edit target is not a file: {rel}")
+            fingerprints[rel] = hashlib.sha256(target.read_bytes()).hexdigest()
+        else:
+            fingerprints[rel] = None
+    return fingerprints
+
+
 def _apply_edits(wt: Path, edits: list, confine_to: str | None) -> tuple[list[str], str | None]:
     """Write a proposal's edits into its clone (round 95: in a worker thread; up to 200 files and
     16 MB were written, and a failed proposal's clone rmtree'd, on the event loop). Returns the
@@ -416,6 +432,12 @@ async def _propose_once(ctx: "AgentContext", goal: str, edits: list, test_cmd: s
     base_sha = (base_r.stdout or "").strip() if getattr(base_r, "exit_code", 1) == 0 else ""
     if not re.fullmatch(r"[0-9a-f]{7,64}", base_sha):
         base_sha = ""
+    try:
+        source_hashes = await asyncio.to_thread(_source_fingerprints, wt, edits)
+    except (KeyError, ValueError, TypeError, OSError) as ex:
+        await asyncio.to_thread(shutil.rmtree, wt, True)
+        return {"pid": pid, "error": str(ex), "passed": False, "branch": None, "files": [],
+                "duration_s": round(_now() - t0, 3)}
     changed, edit_err = await asyncio.to_thread(_apply_edits, wt, edits, confine_to)
     if edit_err is not None:
         return {"pid": pid, "error": edit_err, "passed": False, "branch": None, "files": changed,
@@ -450,6 +472,7 @@ async def _propose_once(ctx: "AgentContext", goal: str, edits: list, test_cmd: s
     meta = {"pid": pid, "goal": goal, "branch": branch, "files": changed, "passed": passed,
             "by": ctx.name, "ts": time.time(), "test_cmd": test_cmd, "worktree": str(wt),
             "flaky_retry": flaky, "test_tail": tail[-3000:], "duration_s": duration, "base": base_sha,
+            "source_hashes": source_hashes,
             **({"commit_error": commit_error} if commit_error else {}), **(extra_meta or {})}
     atomic_write(_meta_path(ctx, pid), json.dumps(meta))
     _emit(ctx, "evolve.propose", pid=pid, passed=passed, files=changed, duration_s=duration)
@@ -1280,6 +1303,49 @@ async def t_evolve_diff(ctx: "AgentContext", args: dict[str, Any]) -> str:
         r = await _sh(ctx, "git --no-pager diff HEAD~1..HEAD 2>/dev/null || git --no-pager diff", wt)
     return r.text(8000) or "(no diff)"
 
+async def t_evolve_verify(ctx: "AgentContext", args: dict[str, Any]) -> str:
+    """Fail-closed promotion preflight against the exact pre-edit source fingerprints."""
+    pid = str(args.get("pid", ""))
+    mp, meta, _wt, err = _proposal(ctx, pid)
+    if mp is None:
+        return f"ERROR: {err}. evolve_list to see proposals."
+    if not isinstance(meta, dict) or meta.get("passed") is not True:
+        return f"REFUSED: proposal {pid} has no successful test verdict."
+    base = meta.get("base")
+    if not isinstance(base, str) or re.fullmatch(r"[0-9a-f]{7,64}", base) is None:
+        return f"REFUSED: proposal {pid} has no valid tested base commit."
+    fingerprints = meta.get("source_hashes")
+    files = meta.get("files")
+    if not isinstance(fingerprints, dict) or not fingerprints or not isinstance(files, list):
+        return f"REFUSED: proposal {pid} has no complete source-hash provenance; legacy proposals must be retested."
+    if set(fingerprints) != set(files):
+        return f"REFUSED: proposal {pid} source-hash manifest does not match its changed-file list."
+    root = _repo_root(ctx)
+    stale: list[str] = []
+    for rel, expected in fingerprints.items():
+        if not isinstance(rel, str) or not rel or (
+            expected is not None and
+            (not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{64}", expected) is None)
+        ):
+            return f"REFUSED: proposal {pid} contains malformed source-hash provenance."
+        try:
+            current = _in_repo(root, rel)
+            if expected is None:
+                matches = not current.exists()
+            else:
+                matches = current.is_file() and hashlib.sha256(current.read_bytes()).hexdigest() == expected
+        except (ValueError, OSError, TypeError):
+            matches = False
+        if not matches:
+            stale.append(rel)
+    if stale:
+        shown = ", ".join(stale[:20])
+        suffix = f" (+{len(stale) - 20} more)" if len(stale) > 20 else ""
+        return f"STALE: proposal {pid} is not safe to promote; source files changed since testing: {shown}{suffix}"
+    return (f"SAFE TO PROMOTE (preflight only): proposal {pid} passed its recorded tests and all "
+            f"{len(fingerprints)} touched source fingerprints still match base {base}. "
+            "No files were changed; human review and normal PR checks are still required.")
+
 
 EVOLVE_LIST_MAX = 200        # proposals shown by evolve_list (the newest)
 ACCEPTED_SCAN_MAX = 5000     # newest proposal files list_accepted reads
@@ -1417,6 +1483,7 @@ EVOLVE_TOOLS = [
      "a-z0-9-; max 16384 bytes; never overwrites an existing skill or writes outside skills/.",
      '{"name": str, "content"?: str, "description"?: str, "body"?: str, "test_cmd"?: str}', t_evolve_skill_propose),
     ("evolve_diff", "show the unified diff of an accepted proposal.", '{"pid": str}', t_evolve_diff),
+    ("evolve_verify", "fail-closed promotion preflight: verify every touched source file still matches its exact pre-edit SHA-256; refuses stale or legacy proposals and never changes files.", '{"pid": str}', t_evolve_verify),
     ("evolve_list", "list self-evolution proposals (pass/fail, duration, loop iteration) and loops.", "{}",
      t_evolve_list),
     ("evolve_status", "show an evolve loop (latest by default): each iteration's outcome and duration, "

@@ -19,6 +19,7 @@ import contextlib
 import contextvars
 import html as _html
 import json
+import math
 import os
 import re
 
@@ -850,7 +851,8 @@ async def t_memory_recall(ctx: "AgentContext", args: dict[str, Any]) -> str:
         return "ERROR: query is longer than 4000 characters"
 
     source_kind = args.get("source_kind")
-    if source_kind is not None and source_kind not in memstore.MEMORY_SOURCE_KINDS:
+    if source_kind is not None and (
+            not isinstance(source_kind, str) or source_kind not in memstore.MEMORY_SOURCE_KINDS):
         return "ERROR: source_kind is not supported"
     raw_min_confidence = args.get("min_confidence", 0)
     if (isinstance(raw_min_confidence, bool)
@@ -862,7 +864,9 @@ async def t_memory_recall(ctx: "AgentContext", args: dict[str, Any]) -> str:
     # Restricted entries are deliberately unavailable to agent prompt context.
     if sensitivity == "restricted":
         return "ERROR: restricted memories cannot be recalled into agent context"
-    if sensitivity is not None and sensitivity not in {"public", "internal", "private"}:
+    if sensitivity is not None and (
+            not isinstance(sensitivity, str)
+            or sensitivity not in {"public", "internal", "private"}):
         return "ERROR: sensitivity must be public, internal, or private"
 
     mem = load_memory(_mem_file(ctx), _mem_ns(ctx))
@@ -916,7 +920,9 @@ async def t_memory_recall(ctx: "AgentContext", args: dict[str, Any]) -> str:
     # or restricted-aware recall until that adapter can prove equivalent metadata.
     has_restricted = any(r.get("sensitivity") == "restricted" for r in mem.values())
     iris_text = ""
-    if query and not has_restricted and source_kind is None and sensitivity is None and raw_min_confidence == 0:
+    iris_unclassified_opt_in = os.getenv("AVRONE_IRIS_AGENT_RECALL_UNCLASSIFIED", "").strip().lower() in {"1", "true", "yes", "on"}
+    if (query and iris_unclassified_opt_in and not has_restricted
+            and source_kind is None and sensitivity is None and raw_min_confidence == 0):
         try:
             from .iris_memory import recall_prompt
             iris_text = recall_prompt(query)

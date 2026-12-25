@@ -9,3 +9,12 @@ Crow OS is the canonical owner of the platform schemas. AVRONE vendors the execu
 - Invalid v1 rows are rejected; remote memory still lands only in `fleet:<sender>/<namespace>`, never in a local namespace.
 
 No new broker or database is required: the durable SQLite job queue and locked JSONL memory store remain authoritative.
+
+## Provenance-aware agent recall
+
+The memory_recall tool searches only the calling agent's local namespace. It filters out restricted records by default, supports source_kind, min_confidence and sensitivity filters, and weights lexical matches by the record's confidence. It does not return provenance values or source references in the prompt.
+
+Redis Iris history currently does not store per-record sensitivity. Therefore its semantic recall is not mixed into filtered agent recall by default. An operator may explicitly opt into the unclassified, owner-scoped Iris supplement with AVRONE_IRIS_AGENT_RECALL_UNCLASSIFIED=true; that choice should be limited to deployments that have classified the source transcripts appropriately.
+
+
+Legacy memory rows are treated as `source_kind=legacy`, `confidence=0.50`, and `sensitivity=private` for agent recall even if they contain similarly named, unversioned metadata fields. A v1 row is the only authority for provenance metadata. Invalid confidence values and numeric overflows are excluded or rejected without crashing recall.

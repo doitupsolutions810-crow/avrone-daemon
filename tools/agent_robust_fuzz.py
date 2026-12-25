@@ -87,7 +87,9 @@ def test_runs_to_detect_detects_at_alpha(p, a):
     n = gs.runs_to_detect(p, a)
     assert n is not None and n >= 1
     # alpha is the MISS probability: after n runs the miss chance is (1-p)^n <= alpha
-    assert 1 - (1 - p) ** n >= (1 - a) - 1e-9
+    # Use the stable complement calculation: 1 - (1 - p)**n cancels near 1.
+    detected = -math.expm1(n * math.log1p(-p))
+    assert detected >= (1 - a) - 1e-9
 
 
 @given(p1=p_open, p2=p_open)

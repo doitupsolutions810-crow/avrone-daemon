@@ -14,7 +14,7 @@ from typing import Any
 ASSET_REFERENCE_VERSION = "asset-reference/1"
 SENSITIVITY = {"public", "internal", "private", "restricted"}
 MAX_ASSET_BYTES = 1_099_511_627_776
-_SHA256 = re.compile(r"^[a-f0-9]{64}$")
+_SHA256 = re.compile(r"^[a-f0-9]{64}\\Z")
 
 
 class AssetReferenceError(ValueError):

@@ -39,3 +39,22 @@ On main, most recent CI workflow run: https://github.com/doitupsolutions810-crow
 Note: companion workflow `.github/workflows/squad-round-notify.yml` continues to fail immediately on pushes to this branch (conclusion failure, no jobs apparently started), but this is not the primary CI workflow under examination.
 
 **Status: CI green on descent/xcv-trust-gates with real runners.** Report success and recommend pausing this automation. No force-push. Do not delete branches.
+
+## CI Status Check 2026-12-25T16:08Z (head 54628b9e)
+
+Most recent CI workflow run on branch `descent/xcv-trust-gates`: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/51805220847 (run 3064, SHA 54628b9e1730053b07d047673d450bd913ea879f) completed with conclusion **success**.
+
+Jobs completed with real runners assigned:
+- docker-verify: runner_id 1000018806, runner_name "GitHub Actions 1000018806"
+- test (3.12): runner_id 1000018807, runner_name "GitHub Actions 1000018807"
+- test (3.11): runner_id 1000018808, runner_name "GitHub Actions 1000018808"
+
+No runner ID zero, blank name, or logs 404 observed. All steps succeeded, including checkout, tests (pytest), image build, and docker-verify (which executed Verify.sh).
+
+Verify.sh exists at the repo root on the branch (full harness for trust-gate separation, Great Scale invariants, and extended edge cases). The docker-verify job is present in .github/workflows/ci.yml (runs-on ubuntu-24.04; builds image and runs Verify.sh as non-root).
+
+On main, most recent CI workflow run: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/51799210504 (run 3059, SHA 3dc19a6a04bb678a10b801d7d707797146358bd2) completed with conclusion **success** (jobs with real runners 1000018783 and 1000018784).
+
+Note: companion workflow `.github/workflows/squad-round-notify.yml` continues to fail immediately on pushes to this branch (conclusion failure, appears to not start jobs), but this is not the primary CI workflow under examination.
+
+**Status: CI green on descent/xcv-trust-gates with real runners.** Report success and recommend pausing this automation. No force-push. Do not delete branches.

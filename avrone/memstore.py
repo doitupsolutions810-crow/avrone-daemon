@@ -39,6 +39,7 @@ import re
 import stat
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -170,6 +171,67 @@ from .safeio import NotRegularFile, open_append, open_lock
 
 class MemoryRefused(ValueError):
     """A save refused by a cap or a bad key/namespace."""
+
+
+MEMORY_VERSION = 1
+MEMORY_SOURCE_KINDS = {"user", "agent_run", "tool_result", "artifact", "connector", "federation", "import", "system"}
+MEMORY_SENSITIVITY = {"public", "internal", "private", "restricted"}
+_MEMORY_SECRET_KEY = re.compile(r"(password|secret|token|credential|api[_-]?key|private[_-]?key)", re.I)
+
+
+def _memory_v1_fields(raw: dict[str, Any], *, fill_missing: bool) -> dict[str, Any]:
+    """Validate provenance fields without changing legacy rows or fleet sender metadata."""
+    version = raw.get("memory_version", MEMORY_VERSION if fill_missing else None)
+    if not isinstance(version, int) or isinstance(version, bool) or version != MEMORY_VERSION:
+        raise MemoryRefused("unsupported memory record version")
+    record_id = raw.get("record_id")
+    if record_id is None and fill_missing:
+        record_id = str(uuid.uuid4())
+    try:
+        if not isinstance(record_id, str) or str(uuid.UUID(record_id)) != record_id.lower():
+            raise ValueError
+    except (ValueError, AttributeError):
+        raise MemoryRefused("record_id must be a UUID") from None
+    source_kind = raw.get("source_kind", "agent_run" if fill_missing else None)
+    if source_kind not in MEMORY_SOURCE_KINDS:
+        raise MemoryRefused("source_kind is not supported")
+    confidence = raw.get("confidence", 0.5 if fill_missing else None)
+    try:
+        confidence_value = float(confidence)
+    except (TypeError, ValueError, OverflowError):
+        raise MemoryRefused("confidence must be between 0 and 1") from None
+    if (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+            or not math.isfinite(confidence_value) or not 0 <= confidence_value <= 1):
+        raise MemoryRefused("confidence must be between 0 and 1")
+    sensitivity = raw.get("sensitivity", "private" if fill_missing else None)
+    if sensitivity not in MEMORY_SENSITIVITY:
+        raise MemoryRefused("sensitivity is not supported")
+    out = {
+        "memory_version": MEMORY_VERSION, "record_id": record_id,
+        "source_kind": source_kind, "confidence": confidence_value,
+        "sensitivity": sensitivity,
+    }
+    source_ref = raw.get("source_ref")
+    if source_ref is not None:
+        if not isinstance(source_ref, str) or len(source_ref) > 512:
+            raise MemoryRefused("source_ref must be at most 512 characters")
+        out["source_ref"] = source_ref
+    provenance = raw.get("provenance", {} if fill_missing else None)
+    if provenance is None and not fill_missing:
+        raise MemoryRefused("provenance must be an object")
+    if not isinstance(provenance, dict) or len(provenance) > 32:
+        raise MemoryRefused("provenance must be an object with at most 32 fields")
+    clean: dict[str, Any] = {}
+    for key, value in provenance.items():
+        if not isinstance(key, str) or not key or len(key) > 64 or _MEMORY_SECRET_KEY.search(key):
+            raise MemoryRefused("provenance contains an invalid or secret-like field name")
+        if value is not None and not isinstance(value, (str, int, float, bool)):
+            raise MemoryRefused(f"provenance.{key} must be a JSON scalar")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise MemoryRefused(f"provenance.{key} must be finite")
+        clean[key] = value
+    out["provenance"] = clean
+    return out
 
 
 class _Oldest:
@@ -319,6 +381,11 @@ class MemoryStore:
                     rec["ns"] = agent_namespace(rec.get("agent"))
                 if "ts" in rec:
                     rec["ts"] = _ts(rec["ts"])
+                if "memory_version" in rec:
+                    try:
+                        rec.update(_memory_v1_fields(rec, fill_missing=False))
+                    except MemoryRefused:
+                        continue
                 out.append(rec)
         return out
 
@@ -433,7 +500,14 @@ class MemoryStore:
     def save(self, ns: str, key: str, value: str, **meta: Any) -> dict[str, Any]:
         key, value = str(key).strip(), str(value)
         self._check(ns, key, value)
-        rec = {"ns": ns, "key": key, "value": value, "ts": time.time(), **meta}
+        try:
+            v1 = _memory_v1_fields(meta, fill_missing=True)
+        except MemoryRefused:
+            raise
+        reserved = {"memory_version", "record_id", "source_kind", "source_ref",
+                    "confidence", "sensitivity", "provenance", "ns", "key", "value", "ts"}
+        extras = {k: v for k, v in meta.items() if k not in reserved}
+        rec = {"ns": ns, "key": key, "value": value, "ts": time.time(), **extras, **v1}
         with self._locked():
             records = self._records()
             spaces = self._fold(records)
@@ -498,6 +572,15 @@ class MemoryStore:
                 rec = {"ns": ns, "key": key, "value": value, "ts": ts, **meta}
                 if e.get("agent"):
                     rec["agent"] = str(e["agent"])[:100]
+                if "memory_version" in e:
+                    try:
+                        rec.update(_memory_v1_fields(e, fill_missing=False))
+                    except MemoryRefused:
+                        stats["rejected"] += 1
+                        continue
+                # Preserve the original run correlation for v0 as well as v1 rows.
+                if isinstance(e.get("run_id"), str) and len(e["run_id"]) <= 128:
+                    rec["run_id"] = e["run_id"]
                 try:
                     evicted = self._put_locked(spaces, rec, pending, oldest) or evicted
                 except MemoryRefused:

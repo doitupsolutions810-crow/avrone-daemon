@@ -254,7 +254,7 @@ class JobQueue:
         async with self._lock:
             return await asyncio.to_thread(guarded)
 
-    async def enqueue(self, kind: str, payload: dict[str, Any], priority: int = 0, max_attempts: int = 3) -> str:
+    async def enqueue(self, kind: str, payload: dict[str, Any], priority: int = 0, max_attempts: int = 3, *, execution: dict[str, Any] | None = None) -> str:
         # round 164: None/objects were stored as their repr, and a lone surrogate in it raised a raw
         # UnicodeEncodeError out of sqlite; both are now a ValueError naming the problem
         if isinstance(kind, (int, float)) and not isinstance(kind, bool):
@@ -267,6 +267,22 @@ class JobQueue:
             raise ValueError("job kind must be valid text (no lone surrogates)") from None
         jid = uuid.uuid4().hex[:12]
         now = time.time()
+        if not isinstance(payload, dict):
+            raise ValueError("job payload must be an object")
+        if execution is not None:
+            from .contracts import ExecutionContractError, build_execution_envelope
+            if not isinstance(execution, dict):
+                raise ValueError("execution options must be an object")
+            objective = execution.get("objective", payload.get("objective"))
+            if not isinstance(objective, str):
+                raise ValueError("execution objective is required")
+            try:
+                envelope = build_execution_envelope(jid, objective, **{
+                    k: v for k, v in execution.items() if k != "objective"
+                })
+            except ExecutionContractError as error:
+                raise ValueError(f"invalid execution envelope: {error}") from None
+            payload = {**payload, "execution": envelope}
         body = json.dumps(payload)  # an unserializable payload fails HERE, to the caller, not in a worker
         # round 164b: no size cap let one enqueue store a 50 MB row that every claim/get/list then loaded
         if len(body) > PAYLOAD_MAX_BYTES:

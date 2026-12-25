@@ -817,7 +817,14 @@ async def t_memory_save(ctx: "AgentContext", args: dict[str, Any]) -> str:
     value = str(args.get("value", ""))
     ns = _mem_ns(ctx)
     try:
-        memstore.MemoryStore(_mem_file(ctx)).save(ns, key, value, run_id=ctx.run_id, agent=ctx.name)
+        memstore.MemoryStore(_mem_file(ctx)).save(
+            ns, key, value, run_id=ctx.run_id, agent=ctx.name,
+            source_kind=args.get("source_kind", "agent_run"),
+            source_ref=args.get("source_ref", ctx.run_id),
+            confidence=args.get("confidence", 0.5),
+            sensitivity=args.get("sensitivity", "private"),
+            provenance=args.get("provenance", {}),
+        )
     except memstore.MemoryRefused as e:
         return f"ERROR: {e}"
     except OSError as e:  # round 124: name the store, not a bare "[Errno 27]"
@@ -919,9 +926,17 @@ async def t_memory_sync(ctx: "AgentContext", args: dict[str, Any]) -> str:
             return "ERROR: keys must be a list of key names"
     else:
         return "ERROR: keys must be a key name or a list of key names"
-    recs = [{"ns": ns, "key": r["key"], "value": r.get("value", ""), "ts": r.get("ts", 0),
-             "agent": r.get("agent", "")}
-            for ns, space in spaces.items() for r in space.values() if not want or r["key"] in want]
+    fields = ("memory_version", "record_id", "run_id", "source_kind", "source_ref",
+              "confidence", "sensitivity", "provenance")
+    recs = []
+    for ns, space in spaces.items():
+        for r in space.values():
+            if want and r["key"] not in want:
+                continue
+            item = {"ns": ns, "key": r["key"], "value": r.get("value", ""),
+                    "ts": r.get("ts", 0), "agent": r.get("agent", "")}
+            item.update({field: r[field] for field in fields if field in r})
+            recs.append(item)
     if not recs:
         return "nothing to sync: no matching memories"
     recs.sort(key=lambda r: r["ts"], reverse=True)
@@ -1671,8 +1686,8 @@ EXTRA_TOOLS: list[tuple[str, str, str, Any]] = [
      '{"method": str, "url": str, "headers"?: dict, "body"?: str|dict}', t_http_request),
     ("git", "run a git command in the workspace, e.g. {\"args\": \"status\"} (force push refused).",
      '{"args": str}', t_git),
-    ("memory_save", "save a fact to persistent agent memory (Eternal CodeX); latest value per key wins.",
-     '{"key": str, "value": str}', t_memory_save),
+    ("memory_save", "save a fact to persistent agent memory (Eternal CodeX); latest value per key wins. Source, confidence and sensitivity are retained as provenance.",
+     '{"key": str, "value": str, "source_kind"?: str, "source_ref"?: str, "confidence"?: float, "sensitivity"?: str, "provenance"?: object}', t_memory_save),
     ("memory_recall", "recall persistent memories, ranked by keyword match (all recent if no query).",
      '{"query"?: str}', t_memory_recall),
     ("memory_list", "list the keys in your own persistent memory namespace, newest first (survives restarts).",

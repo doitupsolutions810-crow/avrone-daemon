@@ -12,7 +12,8 @@
     "ts",
     "source_kind",
     "confidence",
-    "sensitivity"
+    "sensitivity",
+    "provenance"
   ],
   "properties": {
     "memory_version": {

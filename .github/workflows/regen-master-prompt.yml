@@ -1,17 +1,19 @@
-# Regenerates MASTER_PROMPT.md from the live tree (test_master_prompt pins it), then runs the
-# full pytest gate and publishes docs/ci-latest-report.md so results stay readable in-repo.
+# Regenerate the master prompt and publish a CI report without direct pushes to main.
+# Generated outputs are proposed through a PR; the normal CI matrix is dispatched on that PR.
 name: Regen master prompt and report
 on:
   push:
     branches: [main]
-    # Generated reports are outputs, not inputs; don't recurse into another full gate.
     paths-ignore:
+      - "MASTER_PROMPT.md"
       - "docs/ci-latest-report.md"
       - "docs/agent-reports/**"
       - "docs/agent-collusion.md"
   workflow_dispatch:
 permissions:
   contents: write
+  pull-requests: write
+  actions: write
 concurrency:
   group: regen-gate
   cancel-in-progress: false
@@ -32,70 +34,66 @@ jobs:
           python -m pip install -e ".[dev]" pytest-cov
       - name: Regenerate MASTER_PROMPT.md
         run: python tools/make_master_prompt.py
-      - name: Commit regenerated file
-        run: |
-          git config user.name "avrone-regen-bot"
-          git config user.email "avrone-regen-bot@users.noreply.github.com"
-          # Rebuild from the latest main on every attempt. This avoids rebase conflicts
-          # with generated files committed by other concurrent publishers.
-          pushed=0
-          for attempt in 1 2 3 4 5; do
-            git fetch origin main
-            git reset --hard FETCH_HEAD
-            python tools/make_master_prompt.py
-            git add MASTER_PROMPT.md
-            if ! git diff --cached --quiet; then
-              git commit -m "Regenerate MASTER_PROMPT.md from live tree"
-            fi
-            if git push origin HEAD:main; then
-              pushed=1
-              break
-            fi
-            echo "main moved while publishing MASTER_PROMPT.md (attempt $attempt/5)"
-            sleep "$attempt"
-          done
-          test "$pushed" = 1
       - name: Full gate
+        id: gate
         run: |
           set +e
           pytest -q > /tmp/pytest.log 2>&1
-          echo $? > /tmp/exit
+          result=$?
+          echo "$result" > /tmp/exit
           tail -n 40 /tmp/pytest.log
-          test "$(cat /tmp/exit)" = 0
-      - name: Publish report
+          exit "$result"
+      - name: Assemble generated report
         if: always()
         run: |
-          git config user.name "avrone-regen-bot"
-          git config user.email "avrone-regen-bot@users.noreply.github.com"
-          pushed=0
-          for attempt in 1 2 3 4 5; do
-            git fetch origin main
-            # Rebuild from the latest main; /tmp/pytest.log survives this git reset.
-            git reset --hard FETCH_HEAD
-            mkdir -p docs
-            {
-              echo "# CI gate report (auto-generated)"
-              echo
-              echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-              echo "- pytest exit: $(cat /tmp/exit 2>/dev/null || echo n/a)"
-              echo
-              printf '\x60\x60\x60text\n'
-              grep -E '^FAILED|^ERROR' /tmp/pytest.log 2>/dev/null || true
-              echo "...(tail)"
-              tail -n 60 /tmp/pytest.log 2>/dev/null || true
-              printf '\x60\x60\x60\n'
-            } > docs/ci-latest-report.md
-            git add docs/ci-latest-report.md
-            if git diff --cached --quiet; then
-              pushed=1
-              break
-            fi
-            git commit -m "CI gate report"
-            if git push origin HEAD:main; then
-              pushed=1
-              break
-            fi
-            echo "main moved while publishing CI report (attempt $attempt/5)"
-            sleep "$attempt"
-          done
-          test "$pushed" = 1
+          mkdir -p docs /tmp/ci-gate-report
+          {
+            echo "# CI gate report (auto-generated)"
+            echo
+            echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- commit: $GITHUB_SHA"
+            echo "- pytest exit: $(cat /tmp/exit 2>/dev/null || echo n/a)"
+            echo
+            printf '\x60\x60\x60text\n'
+            grep -E '^FAILED|^ERROR' /tmp/pytest.log 2>/dev/null || true
+            echo "...(tail)"
+            tail -n 60 /tmp/pytest.log 2>/dev/null || true
+            printf '\x60\x60\x60\n'
+          } > docs/ci-latest-report.md
+          cp MASTER_PROMPT.md /tmp/ci-gate-report/MASTER_PROMPT.md
+          cp docs/ci-latest-report.md /tmp/ci-gate-report/CI-report.md
+          if [ -f /tmp/pytest.log ]; then cp /tmp/pytest.log /tmp/ci-gate-report/pytest.log; fi
+      - name: Upload gate artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-gate-report
+          path: /tmp/ci-gate-report/
+          retention-days: 14
+      - name: Open or update generated-content PR
+        if: always()
+        id: generated-pr
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/regen-master-prompt
+          base: main
+          delete-branch: false
+          commit-message: "Update generated master prompt and CI report"
+          title: "Update generated master prompt and CI report"
+          body: |
+            Automated update of generated repository artifacts.
+
+            - Regenerated `MASTER_PROMPT.md` from current source.
+            - Updated the CI gate report snapshot.
+            - This PR is intentionally used instead of pushing generated content directly to `main`.
+
+            The regular Python 3.11/3.12 CI matrix is dispatched against this branch after creation/update.
+          add-paths: |
+            MASTER_PROMPT.md
+            docs/ci-latest-report.md
+      - name: Dispatch required CI for generated PR
+        if: steps.generated-pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run ci.yml --ref automation/regen-master-prompt

@@ -182,7 +182,7 @@ _MEMORY_SECRET_KEY = re.compile(r"(password|secret|token|credential|api[_-]?key|
 def _memory_v1_fields(raw: dict[str, Any], *, fill_missing: bool) -> dict[str, Any]:
     """Validate provenance fields without changing legacy rows or fleet sender metadata."""
     version = raw.get("memory_version", MEMORY_VERSION if fill_missing else None)
-    if isinstance(version, bool) or version != MEMORY_VERSION:
+    if not isinstance(version, int) or isinstance(version, bool) or version != MEMORY_VERSION:
         raise MemoryRefused("unsupported memory record version")
     record_id = raw.get("record_id")
     if record_id is None and fill_missing:
@@ -196,15 +196,19 @@ def _memory_v1_fields(raw: dict[str, Any], *, fill_missing: bool) -> dict[str, A
     if source_kind not in MEMORY_SOURCE_KINDS:
         raise MemoryRefused("source_kind is not supported")
     confidence = raw.get("confidence", 0.5 if fill_missing else None)
+    try:
+        confidence_value = float(confidence)
+    except (TypeError, ValueError, OverflowError):
+        raise MemoryRefused("confidence must be between 0 and 1") from None
     if (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
-            or not math.isfinite(float(confidence)) or not 0 <= confidence <= 1):
+            or not math.isfinite(confidence_value) or not 0 <= confidence_value <= 1):
         raise MemoryRefused("confidence must be between 0 and 1")
     sensitivity = raw.get("sensitivity", "private" if fill_missing else None)
     if sensitivity not in MEMORY_SENSITIVITY:
         raise MemoryRefused("sensitivity is not supported")
     out = {
         "memory_version": MEMORY_VERSION, "record_id": record_id,
-        "source_kind": source_kind, "confidence": float(confidence),
+        "source_kind": source_kind, "confidence": confidence_value,
         "sensitivity": sensitivity,
     }
     source_ref = raw.get("source_ref")

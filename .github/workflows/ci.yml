@@ -38,6 +38,7 @@ jobs:
       - name: Validate Docker Compose configuration
         run: |
           cp .env.example .env
+          trap 'rm -f .env' EXIT
           docker compose config --quiet
       - name: Generate current master prompt for verification
         run: python tools/make_master_prompt.py

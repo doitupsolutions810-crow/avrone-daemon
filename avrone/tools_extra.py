@@ -855,10 +855,14 @@ async def t_memory_recall(ctx: "AgentContext", args: dict[str, Any]) -> str:
             not isinstance(source_kind, str) or source_kind not in memstore.MEMORY_SOURCE_KINDS):
         return "ERROR: source_kind is not supported"
     raw_min_confidence = args.get("min_confidence", 0)
+    try:
+        min_confidence = float(raw_min_confidence)
+    except (TypeError, ValueError, OverflowError):
+        return "ERROR: min_confidence must be between 0 and 1"
     if (isinstance(raw_min_confidence, bool)
             or not isinstance(raw_min_confidence, (int, float))
-            or not math.isfinite(float(raw_min_confidence))
-            or not 0 <= raw_min_confidence <= 1):
+            or not math.isfinite(min_confidence)
+            or not 0 <= min_confidence <= 1):
         return "ERROR: min_confidence must be between 0 and 1"
     sensitivity = args.get("sensitivity")
     # Restricted entries are deliberately unavailable to agent prompt context.
@@ -870,26 +874,39 @@ async def t_memory_recall(ctx: "AgentContext", args: dict[str, Any]) -> str:
         return "ERROR: sensitivity must be public, internal, or private"
 
     mem = load_memory(_mem_file(ctx), _mem_ns(ctx))
-    recs = []
+    recs: list[tuple[dict[str, Any], str, float, str]] = []
     for record in mem.values():
-        record_sensitivity = record.get("sensitivity", "private")
+        # Legacy v0 rows are never allowed to self-assign a higher trust level
+        # through stray keys; they are private with neutral confidence.
+        if record.get("memory_version") == memstore.MEMORY_VERSION:
+            record_sensitivity = record.get("sensitivity", "private")
+            record_source = record.get("source_kind", "legacy")
+            raw_confidence = record.get("confidence", 0.5)
+            try:
+                confidence = float(raw_confidence)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if (isinstance(raw_confidence, bool)
+                    or not isinstance(raw_confidence, (int, float))
+                    or not math.isfinite(confidence) or not 0 <= confidence <= 1):
+                continue
+        else:
+            record_sensitivity, record_source, confidence = "private", "legacy", 0.5
         if record_sensitivity == "restricted":
             continue
         if sensitivity is not None and record_sensitivity != sensitivity:
             continue
-        if source_kind is not None and record.get("source_kind") != source_kind:
+        if source_kind is not None and record_source != source_kind:
             continue
-        confidence = record.get("confidence", 0.5)
-        if (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
-                or not math.isfinite(float(confidence)) or confidence < raw_min_confidence):
+        if confidence < min_confidence:
             continue
-        recs.append(record)
+        recs.append((record, record_source, confidence, record_sensitivity))
 
     if query:
         qt = _tokens(query)
         ql = query.lower()
         scored = []
-        for record in recs:
+        for record, record_source, confidence, record_sensitivity in recs:
             key = str(record["key"]).lower()
             value = str(record.get("value", "")).lower()
             lexical = 3 * len(qt & _tokens(key)) + len(qt & _tokens(value))
@@ -898,21 +915,20 @@ async def t_memory_recall(ctx: "AgentContext", args: dict[str, Any]) -> str:
             elif ql in value:
                 lexical += 2
             if lexical > 0:
-                confidence = float(record.get("confidence", 0.5))
                 # Confidence boosts a lexical match by up to 2x; it never creates a match.
                 score = lexical * (1.0 + confidence)
-                scored.append((score, record.get("ts", 0), record))
+                scored.append((score, record.get("ts", 0),
+                               (record, record_source, confidence, record_sensitivity)))
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        recs = [record for _, _, record in scored]
+        recs = [entry for _, _, entry in scored]
     else:
-        recs.sort(key=lambda record: record.get("ts", 0), reverse=True)
+        recs.sort(key=lambda entry: entry[0].get("ts", 0), reverse=True)
 
     out = [
         f"- {_tsesc(record['key'])} "
-        f"[{record.get('source_kind', 'legacy')}; confidence={record.get('confidence', 0.5):.2f}; "
-        f"sensitivity={record.get('sensitivity', 'private')}]: "
+        f"[{record_source}; confidence={confidence:.2f}; sensitivity={record_sensitivity}]: "
         f"{_tsesc(str(record.get('value', ''))[:1000], keep=chr(9))}"
-        for record in recs[:20]
+        for record, record_source, confidence, record_sensitivity in recs[:20]
     ]
 
     # Iris is a separate owner-scoped semantic store whose historical records do not

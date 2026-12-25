@@ -275,3 +275,30 @@ def test_memory_recall_does_not_trust_unversioned_provenance_fields(data):
     out = call(agent(data, "Researcher-1"), "memory_recall")
     assert "legacy" in out
     assert "[legacy; confidence=0.50; sensitivity=private]" in out
+
+
+@pytest.mark.parametrize("field,value", [
+    ("source_kind", []),
+    ("source_kind", {}),
+    ("sensitivity", []),
+    ("sensitivity", {}),
+])
+def test_versioned_memory_rows_with_unhashable_provenance_are_ignored(data, field, value):
+    data.mkdir(parents=True, exist_ok=True)
+    path = data / "memory.jsonl"
+    record = {
+        "memory_version": memstore.MEMORY_VERSION,
+        "record_id": "123e4567-e89b-12d3-a456-426614174000",
+        "ns": "builder",
+        "key": "malformed",
+        "value": "must not crash the loader",
+        "ts": 10,
+        "source_kind": "agent_run",
+        "confidence": 0.5,
+        "sensitivity": "private",
+        "provenance": {},
+    }
+    record[field] = value
+    path.write_text(json.dumps(record) + "\\n")
+    # A malformed foreign/persisted record is ignored; it cannot crash recall.
+    assert memstore.MemoryStore(path).load("builder") == {}

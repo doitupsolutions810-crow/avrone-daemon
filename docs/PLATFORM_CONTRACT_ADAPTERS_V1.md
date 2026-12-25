@@ -9,3 +9,11 @@ Crow OS is the canonical owner of the platform schemas. AVRONE vendors the execu
 - Invalid v1 rows are rejected; remote memory still lands only in `fleet:<sender>/<namespace>`, never in a local namespace.
 
 No new broker or database is required: the durable SQLite job queue and locked JSONL memory store remain authoritative.
+
+## Asset-reference conformance
+
+AVRONE vendors Crow OS's canonical `asset-reference/1` schema and conformance vectors at
+`schemas/asset-reference-v1.schema.json` and
+`schemas/conformance/asset-reference-v1.json`. The adapter validates metadata only;
+the storage-owning service remains responsible for authorization, URI resolution and
+binary integrity. All shared valid and invalid vectors are exercised in CI.

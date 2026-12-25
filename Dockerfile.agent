@@ -1,0 +1,7 @@
+# Agent sandbox image. Outbound HTTPS is provided by AVRONE's per-agent egress proxy network.
+# Direct container networking remains disabled; HTTP(S)_PROXY is injected by docker exec.
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates curl dnsutils netcat-openbsd openssl socat && rm -rf /var/lib/apt/lists/*
+WORKDIR /agent
+CMD ["sleep", "infinity"]

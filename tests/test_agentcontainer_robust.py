@@ -275,3 +275,148 @@ def test_idle_after_odd_values(ws):
             assert p.idle_after == C.idle_secs()
         else:
             assert p.idle_after == ok
+
+
+# ---- filtered per-agent proxy egress -------------------------------------------------------------
+
+def test_proxy_network_mode_requires_explicit_selection(monkeypatch):
+    monkeypatch.delenv("AVRONE_AGENT_NETWORK_MODE", raising=False)
+    assert C.configured_network_mode(False) == "none"
+    assert C.configured_network_mode(True) == "direct"
+    monkeypatch.setenv("AVRONE_AGENT_NETWORK_MODE", "proxy")
+    assert C.configured_network_mode(False) == "proxy"
+    monkeypatch.setenv("AVRONE_AGENT_NETWORK_MODE", "direct")
+    assert C.configured_network_mode(False) == "none"
+    assert C.configured_network_mode(True) == "direct"
+    monkeypatch.setenv("AVRONE_AGENT_NETWORK_MODE", "unexpected")
+    assert C.configured_network_mode(True) == "none"
+
+
+def test_proxy_network_and_argv_are_per_agent(tmp_path):
+    a = C.proxy_network_name("mac-mini", "agent_a")
+    b = C.proxy_network_name("mac-mini", "agent_b")
+    assert a != b and a.startswith("avrone-agent-egress-") and len(a) <= 63
+    run = C.persistent_run_argv("n", tmp_path, "python:3.12-slim", False,
+                                agent_id="agent_a", network=a)
+    assert run[run.index("--network") + 1] == a
+    assert "none" not in run
+    assert "-e" not in run or "HTTP_PROXY" not in " ".join(run)
+    ex = C.exec_argv("n", "curl https://example.com", proxy_url=C.EGRESS_PROXY_URL)
+    assert "HTTP_PROXY=http://avrone-agent-egress-proxy:3128" in ex
+    assert "HTTPS_PROXY=http://avrone-agent-egress-proxy:3128" in ex
+    assert "--network" not in ex
+
+
+class ProxyDocker(Docker):
+    def __init__(self):
+        super().__init__()
+        self.networks: dict[str, set[str]] = {}
+        self.network_internal: dict[str, bool] = {}
+        self.network_modes: dict[str, str] = {}
+
+    async def __call__(self, argv, timeout):
+        self.calls.append(list(argv))
+        if len(argv) > 1 and argv[1] == "network":
+            op = argv[2]
+            if op == "inspect":
+                name = argv[-1]
+                if name not in self.networks:
+                    return R(1, "", "network not found")
+                fmt = argv[argv.index("-f") + 1]
+                if fmt == "{{.Internal}}":
+                    return R(0, "true" if self.network_internal[name] else "false")
+                return R(0, "\n".join(sorted(self.networks[name])))
+            if op == "create":
+                name = argv[-1]
+                self.networks[name] = set()
+                self.network_internal[name] = "--internal" in argv
+                return R(0, name)
+            if op == "connect":
+                network, container = argv[-2], argv[-1]
+                if network not in self.networks:
+                    return R(1, "", "missing network")
+                self.networks[network].add(container)
+                return R(0)
+            if op == "disconnect":
+                network, container = argv[-2], argv[-1]
+                self.networks.get(network, set()).discard(container)
+                return R(0)
+            if op == "rm":
+                self.networks.pop(argv[-1], None)
+                self.network_internal.pop(argv[-1], None)
+                return R(0)
+        if len(argv) > 1 and argv[1] == "inspect":
+            if argv[-1] == C.EGRESS_PROXY_CONTAINER:
+                return R(0, "true")
+            if argv[-1] in self.running:
+                name = argv[-1]
+                fmt = argv[argv.index("-f") + 1]
+                if fmt == "{{.HostConfig.NetworkMode}}":
+                    return R(0, self.network_modes.get(name, "none"))
+                return R(0, f"true|{self.running[name]}\n")
+            return R(1, "", "Error: No such object")
+        if len(argv) > 1 and argv[1] == "rm":
+            name = argv[-1]
+            self.running.pop(name, None)
+            self.network_modes.pop(name, None)
+            return R(0)
+        if len(argv) > 1 and argv[1] == "run":
+            name = argv[argv.index("--name") + 1]
+            src = next(a for a in argv if a.endswith(":/agent") or "source=" in a)
+            self.running[name] = src.rsplit(":/agent", 1)[0] if src.endswith(":/agent") else src
+            self.network_modes[name] = argv[argv.index("--network") + 1] if "--network" in argv else "none"
+            if "--network" in argv:
+                self.networks[self.network_modes[name]].add(name)
+            return R(0, "id")
+        return R(0)
+
+
+def test_proxy_pool_creates_one_private_network_per_agent_and_cleans_it(ws):
+    async def go():
+        d, t = ProxyDocker(), [0.0]
+        p = C.AgentContainerPool(d, "python:3.12-slim", False, node="n",
+                                 clock=lambda: t[0], idle=10, network_mode="proxy")
+        na = await p.ensure(ws / "a")
+        nb = await p.ensure(ws / "b")
+        nets = {home.network for home in p.homes.values()}
+        assert len(nets) == 2
+        for net in nets:
+            assert d.network_internal[net] is True
+            assert C.EGRESS_PROXY_CONTAINER in d.networks[net]
+            assert sum(1 for member in d.networks[net] if member.startswith("avrone-agent-") and member != C.EGRESS_PROXY_CONTAINER) == 1
+        assert na != nb
+        assert "HTTPS_PROXY=http://avrone-agent-egress-proxy:3128" in p.exec_argv(na, "curl https://example.com")
+        t[0] = 20.0
+        removed = await p.reap_idle()
+        assert set(removed) == {na, nb}
+        assert not d.networks
+        assert p.homes == {}
+    asyncio.run(go())
+
+
+def test_proxy_pool_recreates_legacy_none_home_without_losing_agent_mount(ws):
+    async def go():
+        d, t = ProxyDocker(), [0.0]
+        name = C.container_name("n", "a")
+        d.running[name] = str((ws / "a").resolve())
+        d.network_modes[name] = "none"
+        p = C.AgentContainerPool(d, "python:3.12-slim", False, node="n",
+                                 clock=lambda: t[0], idle=10, network_mode="proxy")
+        assert await p.ensure(ws / "a") == name
+        assert d.network_modes[name] == p.homes[name].network
+        assert d.running[name] == str((ws / "a").resolve())
+        assert d.rms(name) >= 1
+    asyncio.run(go())
+
+
+def test_proxy_pool_refuses_network_with_foreign_member(ws):
+    async def go():
+        d, t = ProxyDocker(), [0.0]
+        network = C.proxy_network_name("n", "a")
+        d.networks[network] = {C.EGRESS_PROXY_CONTAINER, "unexpected-container"}
+        d.network_internal[network] = True
+        p = C.AgentContainerPool(d, "python:3.12-slim", False, node="n",
+                                 clock=lambda: t[0], idle=10, network_mode="proxy")
+        with pytest.raises(RuntimeError, match="unexpected members"):
+            await p.ensure(ws / "a")
+    asyncio.run(go())

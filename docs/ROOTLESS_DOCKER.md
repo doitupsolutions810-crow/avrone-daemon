@@ -25,7 +25,7 @@ need to protect AVRONE itself.
    AVRONE_GID=1000
    DOCKER_GID=1000
    AVRONE_DOCKER_SOCKET=/run/user/1000/docker.sock
-   AVRONE_RUNNER=auto
+   AVRONE_RUNNER=docker
    AVRONE_AGENT_CONTAINER=persistent
    AVRONE_ALLOW_NETWORK=false
    ```
@@ -36,8 +36,11 @@ need to protect AVRONE itself.
 The Compose file mounts the configured socket read/write at
 `/var/run/docker.sock`, where the Docker CLI expects it. It uses
 `create_host_path: false`, so a missing socket is not silently replaced with a
-directory. With `AVRONE_RUNNER=auto`, the daemon must refuse to start if it
-cannot reach Docker; it must not move agent commands to the host shell.
+directory. Until the fail-closed `auto` runner policy is present in the deployed
+revision, set `AVRONE_RUNNER=docker` explicitly; never rely on an `auto` setting
+that could fall back to host execution. With the fail-closed policy, `auto`
+must refuse startup when Docker is unavailable and must never move agent
+commands to the host shell.
 
 ## Security boundary
 

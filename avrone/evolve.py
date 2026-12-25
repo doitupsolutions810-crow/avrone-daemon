@@ -374,7 +374,7 @@ def _source_fingerprints(wt: Path, edits: list) -> dict[str, str | None]:
         target = _in_repo(wt, rel)
         if target.exists():
             if not target.is_file():
-                raise ValueError(f"edit target is not a file: {rel}")
+                raise ValueError(f"edit target is a directory or not a regular file: {rel}")
             fingerprints[rel] = hashlib.sha256(target.read_bytes()).hexdigest()
         else:
             fingerprints[rel] = None

@@ -73,7 +73,7 @@ jobs:
             pushed=0
             for attempt in 1 2 3 4 5; do
               git fetch origin main
-              git rebase origin/main
+              git rebase FETCH_HEAD
               if git push origin HEAD:main; then
                 pushed=1
                 break

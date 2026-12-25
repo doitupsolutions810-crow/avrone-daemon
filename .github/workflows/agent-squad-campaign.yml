@@ -55,10 +55,10 @@ jobs:
             echo
             for f in /tmp/edge_a.log /tmp/edge_b.log /tmp/edge_int.log; do
               echo "## $(basename "$f")"
-              echo ' ```text'
+              echo '```text'
               grep -E '^FAILED|^ERROR' "$f" 2>/dev/null || true
               tail -n 4 "$f" 2>/dev/null || true
-              echo ' ```'
+              echo '```'
               if grep -qE '^FAILED|^ERROR' "$f" 2>/dev/null; then
                 echo "NECESSARY: order/integration edge exposed in $(basename "$f") (see FAILED lines above)"
               fi
@@ -116,7 +116,6 @@ jobs:
           retention-days: 14
   agent-collusion:
     needs: [agent-edge, agent-robust]
-    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -280,6 +280,15 @@ class AgentContext:
     lineage: list[str] = field(default_factory=list)  # root -> ... -> parent (names)
     parent_dir: Path | None = None       # parent's agent dir, readable via parent/ (share_dir)
     recent_calls: deque = field(default_factory=lambda: deque(maxlen=RECENT_CALLS))  # (tool, args, output)
+    # Literal task-boundary identifiers extracted from unique sibling focus strings.
+    boundary_owned_markers: tuple[str, ...] = ()
+    boundary_forbidden_markers: dict[str, str] = field(default_factory=dict)
+    boundary_exact_once: bool = False
+    boundary_expected_tool: str | None = None
+    boundary_tool_counts: dict[str, int] = field(default_factory=dict)
+    boundary_marker_counts: dict[str, int] = field(default_factory=dict)
+    boundary_marker_outcomes: dict[str, list[str]] = field(default_factory=dict)
+    boundary_violations: list[dict[str, str]] = field(default_factory=list)
     # capgate (AVRONE_CAPGATE): this agent's signed capability; None = minted from policy on first use.
     capability: dict | None = None
 
@@ -618,6 +627,84 @@ def max_calls_per_turn() -> int:
                     HARD_MAX_CALLS_PER_TURN)
 
 
+_TASK_MARKER_RE = re.compile(r"(?<![A-Za-z0-9_])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+){2,})(?![A-Za-z0-9_])")
+
+
+def _task_boundary_policies(subtasks: list[dict[str, str]], task: str = "") -> list[dict[str, Any]]:
+    """Build fail-closed, literal-identifier scopes for explicit per-agent task markers.
+
+    Only unique uppercase identifiers with at least three components are considered. Shared
+    identifiers are deliberately not treated as agent-owned. This is an evidence guard, not a
+    general semantic sandbox: it catches literal reuse of another worker's assigned marker.
+    """
+    found = [set(m for m in _TASK_MARKER_RE.findall(str(s.get("focus", ""))) if len(m) >= 12)
+             for s in subtasks]
+    owners: dict[str, str] = {}
+    counts: dict[str, int] = {}
+    for i, markers in enumerate(found):
+        role = str(subtasks[i].get("role") or f"Agent{i + 1}")
+        for marker in markers:
+            counts[marker] = counts.get(marker, 0) + 1
+            owners[marker] = role
+    unique = {m: owners[m] for m, n in counts.items() if n == 1}
+    policies = []
+    for i, subtask in enumerate(subtasks):
+        owned = sorted(m for m in found[i] if m in unique)
+        forbidden = {m: role for m, role in unique.items() if m not in found[i]}
+        focus_text = str(subtask.get("focus", ""))
+        exact_once = "exactly once" in focus_text.lower() or "exactly once" in str(task).lower()
+        # The original task is authoritative if the planner paraphrases the focus too loosely.
+        tool_match = (re.search(r"\b(python|shell)\s+tool\b", focus_text, re.I)
+                      or re.search(r"\b(python|shell)\s+tool\b", str(task), re.I))
+        policies.append({
+            "owned": owned,
+            "forbidden": forbidden,
+            "exact_once": exact_once,
+            "expected_tool": tool_match.group(1).lower() if tool_match else None,
+        })
+    return policies
+
+
+_EXPLICIT_AGENT_LABEL_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:agent|worker)(?![A-Za-z0-9_])\s*[_ -]?\s*([A-Za-z0-9]+)\b", re.I
+)
+
+
+def _explicit_agent_subtasks(task: str, n: int) -> list[dict[str, str]]:
+    """Preserve clear user-authored Agent A / Agent B sections without planner paraphrase.
+
+    This activates only when the task names at least n distinct agent/worker labels.
+    Each focus is the corresponding source-text section, with commands and literal markers
+    unchanged.
+    """
+    if not isinstance(task, str) or not task.strip() or n < 2:
+        return []
+    matches = list(_EXPLICIT_AGENT_LABEL_RE.finditer(task))
+    first: dict[str, re.Match[str]] = {}
+    for match in matches:
+        label = match.group(1).upper()
+        first.setdefault(label, match)
+    ordered = sorted(first.items(), key=lambda item: item[1].start())
+    if len(ordered) < n:
+        return []
+    ordered = ordered[:n]
+    out: list[dict[str, str]] = []
+    for i, (label, match) in enumerate(ordered):
+        start = match.start()
+        end = ordered[i + 1][1].start() if i + 1 < len(ordered) else len(task)
+        segment = task[start:end].strip()
+        if not segment:
+            return []
+        out.append({
+            "role": f"AGENT_{label}",
+            "focus": ("You are already one assigned worker. Do not spawn, delegate, or create "
+                      "child agents. Carry out only this user-assigned section; do not execute "
+                      "another agent's assignment. Preserve the original commands, arguments, "
+                      "and exactly-once requirements.\n\nASSIGNED SECTION:\n" + segment)[:2000],
+        })
+    return out
+
+
 def _normalize_subtasks(reply: str, n: int) -> list[dict[str, str]]:
     """Turn whatever the planner replied into 1..n clean {"role": str, "focus": str} dicts.
 
@@ -798,10 +885,18 @@ class TrinityCore:
                         agent_id: str | None = None, lineage: list[str] | None = None,
                         run_task: str | None = None, context_pack: str = "",
                         context_mode: str | None = None, parent_dir: Path | None = None,
-                        parent_capability: dict | None = None) -> str:
+                        parent_capability: dict | None = None,
+                        forbidden_markers: dict[str, str] | None = None,
+                        owned_markers: tuple[str, ...] | list[str] | None = None,
+                        boundary_exact_once: bool = False,
+                        boundary_expected_tool: str | None = None) -> str:
         name = self._name(role)
         ctx = AgentContext(self, run_id, name, depth, role=role, focus=focus, run_task=run_task or task,
-                           parent_name=parent, lineage=list(lineage or []))
+                           parent_name=parent, lineage=list(lineage or []),
+                           boundary_owned_markers=tuple(owned_markers or ()),
+                           boundary_forbidden_markers=dict(forbidden_markers or {}),
+                           boundary_exact_once=bool(boundary_exact_once),
+                           boundary_expected_tool=boundary_expected_tool)
         if parent_capability is not None:  # capgate: a child only ever holds a subset of its parent
             from . import capgate
             try:
@@ -859,6 +954,22 @@ class TrinityCore:
             if dropped:  # arrived during the agent's last turn: it never read them; say so
                 self.codex.emit(run_id, "agent.message_dropped", name, count=len(dropped),
                                 messages=[m[:500] for m in dropped[:5]])
+        if (ctx.boundary_owned_markers or ctx.boundary_forbidden_markers
+                or (ctx.boundary_exact_once and ctx.boundary_expected_tool)):
+            missing = ([m for m in ctx.boundary_owned_markers
+                        if ctx.boundary_exact_once and ctx.boundary_marker_counts.get(m, 0) == 0])
+            missing_tools = ([ctx.boundary_expected_tool] if
+                             ctx.boundary_exact_once and ctx.boundary_expected_tool
+                             and ctx.boundary_tool_counts.get(ctx.boundary_expected_tool, 0) == 0 else [])
+            self.codex.emit(run_id, "task.boundary.agent_audit", name, role=role,
+                            owned=list(ctx.boundary_owned_markers),
+                            marker_counts=dict(ctx.boundary_marker_counts),
+                            marker_outcomes=dict(ctx.boundary_marker_outcomes),
+                            tool_counts=dict(ctx.boundary_tool_counts),
+                            expected_tool=ctx.boundary_expected_tool,
+                            missing=missing, missing_tools=missing_tools,
+                            violations=len(ctx.boundary_violations),
+                            exact_once=ctx.boundary_exact_once)
         self.codex.emit(run_id, "agent.done", name, result=result[:6000])
         return result
 
@@ -903,7 +1014,7 @@ class TrinityCore:
                     messages.append({"role": "user", "content": (
                         "Your last message was not valid JSON, so no tool ran. Resend ONLY one "
                         "JSON object, either {\"tool\": ..., \"args\": ...} or {\"final\": ...}. "
-                        "If a field holds code or multi-line text, escape every newline as \\n and "
+                        "If a field holds code or multi-line text, escape every newline as \n and "
                         "every quote as \\\" so it is strict JSON. No prose, no code fences.")})
                     continue
                 # Genuine prose answer: accept it as the final result.
@@ -993,7 +1104,10 @@ class TrinityCore:
         tool, args = call["tool"], call["args"]
         started = time.perf_counter()
         self.codex.emit(run_id, "tool.call", name, tool=tool, args=clip_strings(args, codex_arg_chars()), step=step)
-        if call["error"] is not None:
+        boundary_error = self._task_boundary_error(ctx, name, tool, args, step)
+        if boundary_error is not None:
+            out = boundary_error
+        elif call["error"] is not None:
             out = call["error"]
         else:
             try:
@@ -1001,6 +1115,8 @@ class TrinityCore:
             except Exception as e:  # a crash in one call is that call's result, never the turn's
                 out = f"ERROR: {type(e).__name__}: {e}"
             out = out if isinstance(out, str) else str(out)
+        if boundary_error is None:
+            self._record_task_boundary_result(ctx, args, out, tool)
         out = clip_output(out, tool_output_max())
         try:
             ctx.recent_calls.append((tool, args, out[:2000]))  # ctxspawn ring buffer
@@ -1017,6 +1133,131 @@ class TrinityCore:
         except Exception:  # noqa: BLE001 - observability must never change tool semantics
             pass
         return tool, out
+
+    def _task_boundary_error(self, ctx: AgentContext, name: str, tool: str,
+                             args: Any, step: int) -> str | None:
+        """Block literal sibling-marker reuse and extra calls under an exact-once assignment."""
+        scoped = bool(ctx.boundary_owned_markers or ctx.boundary_forbidden_markers
+                      or (ctx.boundary_exact_once and ctx.boundary_expected_tool))
+        if not scoped:
+            return None
+        try:
+            payload = json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)
+        except (TypeError, ValueError, RecursionError):
+            payload = str(args)
+        marker = next((m for m in sorted(ctx.boundary_forbidden_markers, key=len, reverse=True)
+                       if m in payload), None)
+        owner = ctx.boundary_forbidden_markers.get(marker) if marker else None
+        reason = "sibling_marker" if marker else ""
+        if marker is None and ctx.boundary_exact_once and ctx.boundary_expected_tool:
+            expected = ctx.boundary_expected_tool
+            if tool != expected:
+                reason = "unexpected_tool"
+            elif ctx.boundary_tool_counts.get(expected, 0) >= 1:
+                reason = "tool_call_reused"
+        if marker is None and not reason and ctx.boundary_exact_once:
+            marker = next((m for m in ctx.boundary_owned_markers
+                           if m in payload and ctx.boundary_marker_counts.get(m, 0) >= 1), None)
+            reason = "marker_reused" if marker else ""
+        if marker is not None or reason:
+            violation = {"marker": marker or "", "owner": str(owner or ctx.role or "this agent"),
+                         "tool": tool, "reason": reason}
+            ctx.boundary_violations.append(violation)
+            self.codex.emit(ctx.run_id, "task.boundary.violation", name, marker=marker or "",
+                            assigned_to=violation["owner"], tool=tool, step=step, reason=reason,
+                            blocked=True)
+            if reason == "sibling_marker":
+                detail = f"marker {marker} is assigned to {owner}"
+            elif reason == "unexpected_tool":
+                detail = f"tool {tool} is outside this exact-once assignment for {ctx.boundary_expected_tool}"
+            else:
+                detail = f"the {ctx.boundary_expected_tool or 'assigned'} tool has already been called once"
+            return f"ERROR: task-boundary guard blocked this call: {detail}; the tool did not run."
+        if ctx.boundary_exact_once and ctx.boundary_expected_tool:
+            if tool == ctx.boundary_expected_tool:
+                ctx.boundary_tool_counts[tool] = ctx.boundary_tool_counts.get(tool, 0) + 1
+        for own in ctx.boundary_owned_markers:
+            if own in payload:
+                ctx.boundary_marker_counts[own] = ctx.boundary_marker_counts.get(own, 0) + 1
+        return None
+
+    def _record_task_boundary_result(self, ctx: AgentContext, args: Any, output: str, tool: str) -> None:
+        if not ctx.boundary_owned_markers:
+            return
+        try:
+            payload = json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)
+        except (TypeError, ValueError, RecursionError):
+            payload = str(args)
+        match = re.search(r"\[exit\s+(-?\d+)\]", str(output), re.I)
+        if match:
+            status = "success" if int(match.group(1)) == 0 else "failed"
+        elif str(output).lstrip().upper().startswith("ERROR"):
+            status = "failed"
+        else:
+            status = "unverified"
+        for marker in ctx.boundary_owned_markers:
+            if marker in payload:
+                ctx.boundary_marker_outcomes.setdefault(marker, []).append(status)
+                self.codex.emit(ctx.run_id, "task.boundary.marker_result", ctx.name,
+                                marker=marker, tool=tool, status=status)
+
+    def _task_boundary_summary(self, run_id: str) -> dict[str, Any]:
+        """Summarize only deterministic task-marker evidence from CodeX events."""
+        events = self.codex.replay(run_id)
+        audits = [e for e in events if e.get("kind") == "task.boundary.agent_audit"]
+        violations = [e for e in events if e.get("kind") == "task.boundary.violation"]
+        scopes = [e for e in events if e.get("kind") == "task.boundary.scope"]
+        expected_agents = 0
+        if scopes:
+            data = scopes[-1].get("data") if isinstance(scopes[-1].get("data"), dict) else {}
+            policies = data.get("policies") if isinstance(data.get("policies"), list) else []
+            expected_agents = sum(1 for p in policies if isinstance(p, dict)
+                                  and (p.get("owned") or p.get("forbidden") or p.get("exact_once")))
+        missing = []
+        failed = []
+        unverified = []
+        for event in audits:
+            data = event.get("data") if isinstance(event.get("data"), dict) else {}
+            agent = event.get("agent")
+            missing.extend({"agent": agent, "marker": marker}
+                           for marker in data.get("missing", []) if isinstance(marker, str))
+            missing.extend({"agent": agent, "tool": tool}
+                           for tool in data.get("missing_tools", []) if isinstance(tool, str))
+            outcomes = data.get("marker_outcomes") if isinstance(data.get("marker_outcomes"), dict) else {}
+            for marker, statuses in outcomes.items():
+                if not isinstance(statuses, list):
+                    continue
+                for status in statuses:
+                    item = {"agent": agent, "marker": marker, "status": status}
+                    if status == "failed":
+                        failed.append(item)
+                    elif status != "success":
+                        unverified.append(item)
+        scoped = bool(audits or expected_agents)
+        coverage_gap = expected_agents > len(audits)
+        status = ("violation" if violations else
+                  "incomplete" if missing else
+                  "execution_failed" if failed else
+                  "unverified" if coverage_gap or unverified else
+                  "verified" if scoped else "unscoped")
+        return {
+            "status": status,
+            "scoped_agents": len(audits),
+            "expected_agents": expected_agents,
+            "coverage_gap": coverage_gap,
+            "blocked_calls": len(violations),
+            "missing_markers_or_tools": missing,
+            "failed_markers": failed,
+            "unverified_markers": unverified,
+            "violations": [
+                {"agent": e.get("agent"), **(e.get("data") if isinstance(e.get("data"), dict) else {})}
+                for e in violations
+            ],
+            "agent_audits": [
+                {"agent": e.get("agent"), **(e.get("data") if isinstance(e.get("data"), dict) else {})}
+                for e in audits
+            ],
+        }
 
     def _worker_limit(self, run_id: str, n: int) -> int:
         """Ask the governor how many of n workers may run at once; never raises, never < 1."""
@@ -1173,6 +1414,11 @@ class TrinityCore:
     # ------------------------------------------------------------ the squad
     async def plan(self, run_id: str, task: str, n: int) -> list[dict[str, str]]:
         self.codex.emit(run_id, "lead.plan", "Planner", squad_size=n)
+        explicit = _explicit_agent_subtasks(task, n)
+        if explicit:
+            self.codex.emit(run_id, "lead.planned", "Planner", subtasks=explicit,
+                            source="explicit-user-agent-sections")
+            return explicit
         reply = await self._chat([
             {"role": "system", "content": PLANNER_PROMPT.format(n=n)},
             {"role": "user", "content": f"TASK: {task}"},
@@ -1216,6 +1462,14 @@ class TrinityCore:
 
         self.squad_roles[run_id] = [{"role": str(s.get("role")), "focus": str(s.get("focus", ""))}
                                     for s in subtasks if isinstance(s, dict)]
+        boundary_policies = _task_boundary_policies(subtasks, task)
+        if any(p["owned"] or p["forbidden"] or p["exact_once"] or p["expected_tool"]
+               for p in boundary_policies):
+            self.codex.emit(run_id, "task.boundary.scope", "Trinity",
+                            policies=[{"role": s.get("role"), "owned": p["owned"],
+                                       "forbidden": sorted(p["forbidden"]), "exact_once": p["exact_once"],
+                                       "expected_tool": p["expected_tool"]}
+                                      for s, p in zip(subtasks, boundary_policies)])
         # in a thread: it parses the whole memory store (200k lines: ~1 s with the node frozen)
         lessons = await asyncio.to_thread(self._lessons_block, run_id, task)
         if lessons:
@@ -1236,7 +1490,12 @@ class TrinityCore:
                     return await local()
             coros = []
             for i, s in enumerate(subtasks_run):
-                local = (lambda s=s: self.run_agent(run_id, s["role"], task, focus=s["focus"]))
+                policy = boundary_policies[i]
+                local = (lambda i=i, s=s, policy=policy: self.run_agent(
+                    run_id, s["role"], task, focus=s["focus"],
+                    forbidden_markers=policy["forbidden"], owned_markers=policy["owned"],
+                    boundary_exact_once=policy["exact_once"],
+                    boundary_expected_tool=policy["expected_tool"]))
                 if i in remote and net:
                     fac = (lambda i=i, s=s, node=remote[i], local=local:
                            self._netsquad(run_id, i, node, s, task, share, gate, local, placed))
@@ -1249,9 +1508,20 @@ class TrinityCore:
         else:
             results = await self._gather_agents(run_id, [
                 self._ck_step(ck, f"worker.{i}",
-                              lambda s=s: self.run_agent(run_id, s["role"], task, focus=s["focus"]))
+                              lambda i=i, s=s, policy=boundary_policies[i]: self.run_agent(
+                                  run_id, s["role"], task, focus=s["focus"],
+                                  forbidden_markers=policy["forbidden"], owned_markers=policy["owned"],
+                                  boundary_exact_once=policy["exact_once"],
+                                  boundary_expected_tool=policy["expected_tool"]))
                 for i, s in enumerate(subtasks_run)], limit=plan[0] if plan else None)
         self.squad_roles.pop(run_id, None)
+        boundary_audit = self._task_boundary_summary(run_id)
+        if boundary_audit["status"] != "unscoped":
+            self.codex.emit(run_id, "task.boundary.audit", "Trinity",
+                            status=boundary_audit["status"],
+                            scoped_agents=boundary_audit["scoped_agents"],
+                            blocked_calls=boundary_audit["blocked_calls"],
+                            missing_markers_or_tools=boundary_audit["missing_markers_or_tools"])
         xinfo: dict[str, Any] | None = None
         rounds = bridgemod.bridge_rounds()
         if rounds > 0:
@@ -1286,8 +1556,20 @@ class TrinityCore:
         except Exception as e:  # never throw away the squad's work because the merge failed
             self.codex.emit(run_id, "error", "Lead", message=f"{type(e).__name__}: {e}")
             answer = f"Lead failed ({e}). Raw agent reports:\n\n{reports}"
+        if boundary_audit["status"] in ("violation", "incomplete", "execution_failed", "unverified"):
+            answer = (answer.rstrip() + "\n\nEXECUTION AUDIT — NOT FULLY VERIFIED\n"
+                      f"Status: {boundary_audit['status']}. "
+                      f"Blocked out-of-scope or repeated calls: {boundary_audit['blocked_calls']}. "
+                      f"Missing required markers/tools: {len(boundary_audit['missing_markers_or_tools'])}. "
+                      f"Unverified marker results: {len(boundary_audit['unverified_markers'])}. "
+                      "The narrative above must not be interpreted as full task compliance.")
+        elif boundary_audit["status"] == "verified":
+            answer = (answer.rstrip() + "\n\nEXECUTION AUDIT: explicit per-agent task markers "
+                      "were observed in their assigned workers' tool arguments, with no detected "
+                      "sibling-marker reuse.")
         self.codex.emit(run_id, "run.done", "Trinity", answer=answer)
         out = {"run_id": run_id, "answer": answer,
+               "execution_audit": boundary_audit,
                "agents": [{"role": s.get("role"), "focus": s["focus"], "result": r, **placed.get(i, {})}
                           for i, (s, r) in enumerate(zip(subtasks, results))]}
         if xinfo is not None:

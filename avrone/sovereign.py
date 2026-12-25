@@ -355,7 +355,9 @@ class DockerRunner(Runner):
         if self.agent_pool is None:
             async def _run(argv: list[str], timeout: int) -> CommandResult:
                 return await self._exec(argv, " ".join(argv), timeout)
-            self.agent_pool = agentcontainer.AgentContainerPool(_run, self.s.docker_image, self.s.allow_network)
+            self.agent_pool = agentcontainer.AgentContainerPool(
+                _run, self.s.docker_image, self.s.allow_network,
+                network_mode=agentcontainer.configured_network_mode(self.s.allow_network))
         return self.agent_pool
 
     async def start(self) -> None:
@@ -421,7 +423,7 @@ class DockerRunner(Runner):
             name = await pool.ensure(agent_cwd)
             pool.begin(name)  # round 60: a busy home is never idle-reaped mid-command
             try:
-                res = await self._exec(agentcontainer.exec_argv(name, cmd, t), cmd, t)
+                res = await self._exec(pool.exec_argv(name, cmd, t), cmd, t)
             finally:
                 pool.end(name)
             if agentcontainer.container_gone(res, name):  # the home died under us: recreate once
@@ -430,7 +432,7 @@ class DockerRunner(Runner):
                 name = await pool.ensure(agent_cwd)
                 pool.begin(name)
                 try:
-                    res = await self._exec(agentcontainer.exec_argv(name, cmd, t), cmd, t)
+                    res = await self._exec(pool.exec_argv(name, cmd, t), cmd, t)
                 finally:
                     pool.end(name)
             return res

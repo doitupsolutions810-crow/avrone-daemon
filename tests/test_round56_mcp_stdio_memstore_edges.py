@@ -22,6 +22,7 @@ import json
 import sys
 import textwrap
 import time
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -206,7 +207,7 @@ def test_memory_save_and_lesson_forget_run_off_the_loop():
     assert getattr(t_lesson_forget, "off_loop", False)
 
 
-def test_memory_sync_reads_the_store_off_the_loop(tmp_path):
+def test_memory_sync_reads_the_store_off_the_loop(tmp_path, monkeypatch):
     from avrone.codex import Codex
     from avrone.config import Settings
     from avrone.sovereign import LocalRunner
@@ -229,6 +230,16 @@ def test_memory_sync_reads_the_store_off_the_loop(tmp_path):
         for i in range(120_000):
             f.write(json.dumps({"ns": f"agent:a{i % 100}", "key": f"k{i}", "value": "v" * 80, "ts": i}) + "\n")
 
+    # Verify the actual store read runs on a worker thread. The wall-clock gap below
+    # remains a smoke bound, but should not be the only proof of off-loop execution.
+    loop_thread = threading.get_ident()
+    load_threads = []
+    original_load = memstore.MemoryStore.load
+    def traced_load(store, namespace):
+        load_threads.append(threading.get_ident())
+        return original_load(store, namespace)
+    monkeypatch.setattr(memstore.MemoryStore, "load", traced_load)
+
     async def go():
         gaps, last, stop = [], time.monotonic(), False
 
@@ -246,4 +257,6 @@ def test_memory_sync_reads_the_store_off_the_loop(tmp_path):
         return out, max(gaps)
     out, gap = asyncio.run(go())
     assert out.startswith("synced 1 entries")
-    assert gap < 0.3, f"loop blocked {gap:.2f}s"
+    assert load_threads and all(tid != loop_thread for tid in load_threads), "MemoryStore.load ran on the event-loop thread"
+    # GitHub runners can briefly deschedule the loop; thread identity is the deterministic invariant.
+    assert gap < 0.75, f"loop blocked {gap:.2f}s"

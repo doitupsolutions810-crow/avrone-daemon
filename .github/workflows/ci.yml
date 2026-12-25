@@ -35,6 +35,10 @@ jobs:
             done
             exit 1
           }
+      - name: Validate Docker Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
       - name: Generate current master prompt for verification
         run: python tools/make_master_prompt.py
       - name: Upload generated master prompt for verification

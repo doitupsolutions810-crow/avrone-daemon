@@ -36,7 +36,14 @@ services:
       AVRONE_ALLOW_NETWORK: ${AVRONE_ALLOW_NETWORK:-false}
       HOME: /tmp
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock   # docker runner; this grants control of host Docker
+      # Prefer a rootless Docker daemon socket for a smaller host privilege boundary.
+      # The socket is mounted read/write because AVRONE must create/inspect/exec/remove
+      # agent containers. Never expose this API to agents or the public network.
+      - type: bind
+        source: ${AVRONE_DOCKER_SOCKET:-/var/run/docker.sock}
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
       - ./workspace:${PWD}/workspace
       - ./data:/srv/data
     extra_hosts: ["host.docker.internal:host-gateway"]

@@ -135,8 +135,8 @@ def test_bad_runner_fails(tmp_path):
     rep = d.run_doctor(_settings(tmp_path, runner="podman"), env=_safe_env(), which=_docker, sockets=())
     assert not rep["ok"]
     assert _by_name(rep)["runner"][0]["status"] == "fail"
-    # unknown runner falls back to local: treated as unsandboxed
-    assert rep["toggles"]["host_shell"] == "on"
+    # Unknown runner values are rejected without implying host-shell execution.
+    assert rep["toggles"]["host_shell"] == "off"
 
 
 def test_docker_runner_without_cli_fails(tmp_path):

@@ -33,7 +33,10 @@ RTYPES = {"A", "AAAA", "MX", "TXT", "NS", "CNAME", "SOA", "PTR", "CAA", "SRV"}
 
 
 def _host(args: dict[str, Any], key: str = "host") -> str:
-    h = str(args.get(key, "")).strip()
+    raw = args.get(key, "")
+    if not isinstance(raw, str):
+        raise ValueError(f"{key} must be a string")
+    h = raw.strip()
     h = re.sub(r"^[a-z]+://", "", h).split("/")[0]
     if not h or not HOST_RE.match(h) or h.startswith("-"):
         raise ValueError(f"invalid host: {h!r}")

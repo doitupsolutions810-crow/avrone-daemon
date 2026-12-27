@@ -704,6 +704,7 @@ async def voice_speak(body: VoiceSpeakIn, request: Request,
     if len(voice) > 100 or not all(ch.isalnum() or ch in "_-" for ch in voice):
         raise HTTPException(503, "configured ElevenLabs voice id is invalid")
     model = os.getenv("AVRONE_ELEVENLABS_MODEL", "eleven_v4").strip() or "eleven_v4"
+    import httpx
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(35.0)) as client:
             upstream = await client.post(

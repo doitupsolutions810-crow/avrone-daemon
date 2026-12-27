@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#10151d"><title>Avrone · Agent Studio</title>
+<link rel="stylesheet" href="/static/agent-studio.css"></head>
+<body>
+<header class="topbar"><a class="brand" href="/"><strong>AVRONE</strong><span>AGENT STUDIO</span></a>
+<div id="service-status" class="service-status" role="status">Connecting…</div>
+<details class="access-panel"><summary>Connection</summary><label for="access-token">Admin token (remote access only)</label>
+<input id="access-token" type="password" autocomplete="current-password" placeholder="X-Admin-Token">
+<button id="save-token" type="button" class="button secondary small">Save for this session</button>
+<p>Local access follows the daemon access policy. The terminal is not exposed in this workspace.</p></details></header>
+<nav class="tabbar" aria-label="Avrone workspace">
+<button class="tab active" data-page="chat" type="button">Chat</button><button class="tab" data-page="agents" type="button">Agents</button>
+<button class="tab" data-page="memory" type="button">Memory</button><button class="tab" data-page="history" type="button">History</button>
+<button class="tab" data-page="research" type="button">Research</button></nav>
+<main>
+<section id="page-chat" class="page active"><div class="chat-toolbar"><div class="chat-selection">
+<label for="run-mode">Run</label><select id="run-mode"><option value="agent">Selected agent</option><option value="squad">Agent squad</option><option value="chat">Avrone assistant</option><option value="deep">Deep review</option></select>
+<label for="active-agent">Agent</label><select id="active-agent" aria-label="Selected agent"></select></div>
+<button id="new-thread" class="button secondary" type="button">New chat</button></div>
+<div class="chat-layout"><aside class="thread-rail"><div class="rail-heading"><h2>Chats</h2><span id="thread-count" class="muted"></span></div>
+<div id="thread-list" class="thread-list"><p class="muted">Choose an agent to see its chats.</p></div></aside>
+<section class="chat-stage" aria-label="Conversation"><div id="messages" class="messages" aria-live="polite">
+<div class="welcome"><div class="welcome-mark">A</div><h1>What are we working on?</h1><p>Choose a named agent, start a squad, or ask Avrone directly.</p></div></div>
+<div id="live-status" class="live-status" role="status"></div><form id="composer" class="composer">
+<textarea id="message-input" rows="2" maxlength="200000" placeholder="Message Avrone…" aria-label="Message"></textarea>
+<div class="composer-bottom"><div class="composer-tools"><button id="voice-toggle" class="button secondary small" type="button" aria-pressed="false">Voice mode off</button>
+<span id="voice-caption" class="muted">Mic access starts only when you turn voice mode on.</span></div>
+<button id="send-message" class="button primary" type="submit">Send</button></div></form>
+<div class="chat-footnote">Agent memory is private to its profile on this Avrone installation. Durable research notes can inform related future runs.</div>
+</section></div></section>
+
+<section id="page-agents" class="page"><div class="page-heading"><div><p class="eyebrow">YOUR WORKFORCE</p><h1>Agents</h1>
+<p>Create named agents from a base set, then give each one its own instructions and memory.</p></div>
+<button id="create-agent" class="button primary" type="button">Create agent</button></div>
+<div class="two-column"><section class="surface"><div class="section-heading"><h2>Your agents</h2><span id="agent-count" class="muted"></span></div>
+<div id="profile-list" class="profile-list"><p class="muted">Loading agents…</p></div></section>
+<section class="surface"><div class="section-heading"><h2 id="profile-form-title">New agent</h2><span class="muted">Profile</span></div>
+<form id="profile-form" class="stack"><label for="profile-name">Name</label><input id="profile-name" maxlength="64" required placeholder="e.g. Quantum Researcher">
+<label for="profile-base">Base set</label><select id="profile-base"></select><p id="base-description" class="field-help">Select a starting role for this agent.</p>
+<label for="profile-instructions">Additional instructions</label><textarea id="profile-instructions" rows="7" maxlength="8000" placeholder="Describe the agent's focus, preferred methods, and output style."></textarea>
+<p class="field-help">Instructions customize behavior; they do not grant new tools, permissions, or system access.</p>
+<div class="button-row"><button id="save-profile" class="button primary" type="submit">Save agent</button>
+<button id="archive-profile" class="button danger" type="button" hidden>Archive</button>
+<button id="cancel-profile" class="button secondary" type="button">Clear</button></div>
+<p id="profile-feedback" class="feedback" role="status"></p></form></section></div></section>
+
+<section id="page-memory" class="page"><div class="page-heading"><div><p class="eyebrow">PERSISTENT CONTEXT</p><h1>Memory</h1>
+<p>Review, add, or remove saved facts for one named agent. Memory survives daemon restarts.</p></div>
+<label class="inline-field" for="memory-agent">Agent <select id="memory-agent"></select></label></div>
+<section class="surface"><div class="section-heading"><h2>Saved memories</h2><button id="refresh-memory" class="button secondary small" type="button">Refresh</button></div>
+<div id="memory-list" class="memory-list"><p class="muted">Select an agent to inspect its memory.</p></div></section>
+<section class="surface memory-add"><h2>Add a memory</h2><form id="memory-form" class="stack">
+<label for="memory-key">Memory key</label><input id="memory-key" maxlength="200" required placeholder="e.g. preferred_units">
+<label for="memory-value">Value</label><textarea id="memory-value" rows="3" maxlength="10000" required placeholder="A concise fact this agent should remember."></textarea>
+<div class="button-row"><button class="button primary" type="submit">Save memory</button><span id="memory-feedback" class="feedback" role="status"></span></div>
+</form></section></section>
+
+<section id="page-history" class="page"><div class="page-heading"><div><p class="eyebrow">PERSISTENT ACTIVITY</p><h1>History</h1>
+<p>Reopen agent conversations or inspect recorded Avrone runs.</p></div>
+<label class="inline-field" for="history-agent">Agent <select id="history-agent"></select></label></div>
+<div class="two-column"><section class="surface"><div class="section-heading"><h2>Agent conversations</h2>
+<button id="refresh-history" class="button secondary small" type="button">Refresh</button></div>
+<div id="history-threads" class="thread-list"><p class="muted">Choose an agent.</p></div></section>
+<section class="surface"><div class="section-heading"><h2>Recent runs</h2><span class="muted">CodeX</span></div>
+<div id="run-history" class="run-list"><p class="muted">Loading runs…</p></div><pre id="run-detail" class="run-detail" hidden></pre></section></div></section>
+
+<section id="page-research" class="page"><div class="page-heading"><div><p class="eyebrow">SHARED DISCOVERIES</p><h1>Research</h1>
+<p>Durable findings posted by agents can be recalled by related future work.</p></div>
+<div class="button-row"><button id="notifications-toggle" class="button secondary" type="button">Notifications off</button>
+<button id="refresh-research" class="button secondary" type="button">Refresh</button></div></div>
+<div id="research-state" class="notice">Loading research bridge…</div><div id="research-list" class="research-list"></div></section>
+</main><audio id="voice-audio" hidden></audio><script>window.AVRONE_AGENT_INDEX = (function () { const agents = Object.create(null); return agents; }());</script><script src="/static/agent-studio.js" defer></script>
+</body></html>

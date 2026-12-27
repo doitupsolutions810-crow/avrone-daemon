@@ -1136,7 +1136,19 @@ class TrinityCore:
 
     def _task_boundary_error(self, ctx: AgentContext, name: str, tool: str,
                              args: Any, step: int) -> str | None:
-        """Block literal sibling-marker reuse and extra calls under an exact-once assignment."""
+        """Block literal sibling-marker reuse and extra calls under an exact-once assignment.
+
+        _one_call also supports lightweight foreign contexts used by integrations and tests.
+        Only enforce this policy when the complete AgentContext boundary contract is present;
+        a partial context must not crash ordinary tool execution.
+        """
+        required = (
+            "boundary_owned_markers", "boundary_forbidden_markers", "boundary_exact_once",
+            "boundary_expected_tool", "boundary_tool_counts", "boundary_marker_counts",
+            "boundary_violations", "run_id", "role",
+        )
+        if any(not hasattr(ctx, field) for field in required):
+            return None
         scoped = bool(ctx.boundary_owned_markers or ctx.boundary_forbidden_markers
                       or (ctx.boundary_exact_once and ctx.boundary_expected_tool))
         if not scoped:
@@ -1182,7 +1194,8 @@ class TrinityCore:
         return None
 
     def _record_task_boundary_result(self, ctx: AgentContext, args: Any, output: str, tool: str) -> None:
-        if not ctx.boundary_owned_markers:
+        required = ("boundary_owned_markers", "boundary_marker_outcomes", "run_id", "name")
+        if any(not hasattr(ctx, field) for field in required) or not ctx.boundary_owned_markers:
             return
         try:
             payload = json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)

@@ -153,3 +153,17 @@ def test_voice_status_and_missing_elevenlabs_configuration(studio_client, monkey
     assert status.json()["elevenlabs"] is False
     speak = studio_client.post("/api/voice/speak", json={"text": "Hello."})
     assert speak.status_code == 503
+
+def test_studio_is_separate_and_dashboard_is_preserved(studio_client):
+    dashboard = studio_client.get("/")
+    studio = studio_client.get("/studio")
+
+    assert dashboard.status_code == 200
+    assert 'id="chat"' in dashboard.text
+    assert 'href="/studio"' in dashboard.text
+
+    assert studio.status_code == 200
+    assert "AVRONE AGENT STUDIO" in studio.text
+    assert 'src="/static/agent-studio.js"' in studio.text
+    assert 'href="/static/agent-studio.css"' in studio.text
+

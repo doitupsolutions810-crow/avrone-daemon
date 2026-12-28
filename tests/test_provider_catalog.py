@@ -71,6 +71,7 @@ def test_provider_protocol_headers_come_from_manifest():
     }
     assert provider_request_headers("openrouter") == {"X-Title": "AVRONE"}
     assert provider_request_headers("ollama", "ignored") == {}
+    assert provider_request_headers("custom", "agent/session") == {}
     assert provider_request_headers("not-configured", "ignored") == {}
 
 

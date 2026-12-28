@@ -106,3 +106,33 @@ def test_catalog_requires_exactly_one_local_default(tmp_path):
     path.write_text(json.dumps(raw))
     with pytest.raises(ProviderCatalogError, match="must be local"):
         load_provider_catalog(path)
+
+
+@pytest.mark.parametrize("scope", [[], {}, None, 7, True])
+def test_non_string_provider_scope_fails_with_catalog_error(tmp_path, scope):
+    source = __import__("pathlib").Path(__file__).parents[1] / "avrone" / "provider_catalog.json"
+    raw = json.loads(source.read_text())
+    raw["providers"][0]["scope"] = scope
+    path = tmp_path / "providers.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ProviderCatalogError, match="invalid scope"):
+        load_provider_catalog(path)
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://api.x.ai:bad/v1",
+        "https://api.x.ai:65536/v1",
+        "https://[2001:db8::1/v1",
+        "https://api.x.ai/v1\\n",
+    ],
+)
+def test_malformed_provider_urls_fail_with_catalog_error(tmp_path, base_url):
+    source = __import__("pathlib").Path(__file__).parents[1] / "avrone" / "provider_catalog.json"
+    raw = json.loads(source.read_text())
+    raw["providers"][1]["base_url"] = base_url
+    path = tmp_path / "providers.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ProviderCatalogError, match="base_url"):
+        load_provider_catalog(path)

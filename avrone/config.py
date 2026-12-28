@@ -255,9 +255,9 @@ _load_dotenv(env_file())
 # Provider endpoints and branding metadata are data, not executable conditionals.
 # The checked-in catalog is package data and may be reviewed independently.
 PROVIDER_CATALOG_PATH = Path(__file__).with_name("provider_catalog.json")
-_PROVIDER_ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,47}\\Z")
-_ENV_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,127}\\Z")
-_HEADER_NAME_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}\\Z")
+_PROVIDER_ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,47}\Z")
+_ENV_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,127}\Z")
+_HEADER_NAME_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}\Z")
 _LOCAL_PROVIDER_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "host.docker.internal"})
 
 

@@ -24,7 +24,7 @@ The manifest owns the single default provider; new configurations keep the exist
 
 Local inference remains the default for new deployments where local models are available. External providers must be explicitly selected and configured. Before enabling an external provider, the operator should review that provider's current API terms, privacy policy, retention controls, data-processing terms and model-specific restrictions. Do not send secrets, restricted memory or unrelated agent transcripts to an external provider.
 
-The registry does not claim that providers have identical capabilities, retention policies, availability or licensing. A compatible API shape is an interoperability contract, not an endorsement or claim of equivalence.
+The generic custom endpoint does not receive an OpenClaw-specific session header by default. Add a protocol-specific `session_header` to that endpoint's manifest record only when the selected service requires it. The registry does not claim that providers have identical capabilities, retention policies, availability or licensing. A compatible API shape is an interoperability contract, not an endorsement or claim of equivalence.
 
 ## Branding and source provenance
 

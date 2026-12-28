@@ -44,6 +44,8 @@ jobs:
           docker compose config --format json | python -c 'import json,sys; c=json.load(sys.stdin); value=c["services"]["avrone"]["environment"]["AVRONE_ALLOW_NETWORK"]; assert str(value).lower() == "false", value; print("agent sandbox network isolation defaults to false")'
       - name: Validate provider registry contract
         run: pytest -q tests/test_provider_catalog.py
+      - name: Validate Agent Studio browser script
+        run: node --check avrone/static/agent-studio.js
       - name: Generate current master prompt for verification
         run: python tools/make_master_prompt.py
       - name: Upload generated master prompt for verification

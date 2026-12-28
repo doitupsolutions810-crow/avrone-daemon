@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "product": "AVRONE",
+  "protocol_note": "Provider records select a protocol and endpoint. Provider names and model identifiers are factual compatibility metadata, not product branding.",
+  "providers": [
+    {
+      "id": "openclaw",
+      "display_name": "OpenClaw Gateway",
+      "protocol": "openai-chat-completions",
+      "scope": "local",
+      "base_url": "http://127.0.0.1:18789/v1",
+      "default_model": "openclaw",
+      "credential_env": "OPENCLAW_GATEWAY_TOKEN",
+      "session_header": "x-openclaw-session-key",
+      "static_headers": {},
+      "is_default": true
+    },
+    {
+      "id": "xai",
+      "display_name": "xAI API",
+      "protocol": "openai-chat-completions",
+      "scope": "external",
+      "base_url": "https://api.x.ai/v1",
+      "default_model": "grok-4",
+      "credential_env": "XAI_API_KEY",
+      "session_header": "",
+      "static_headers": {},
+      "is_default": false
+    },
+    {
+      "id": "openai",
+      "display_name": "OpenAI API",
+      "protocol": "openai-chat-completions",
+      "scope": "external",
+      "base_url": "https://api.openai.com/v1",
+      "default_model": "gpt-4.1",
+      "credential_env": "OPENAI_API_KEY",
+      "session_header": "",
+      "static_headers": {},
+      "is_default": false
+    },
+    {
+      "id": "openrouter",
+      "display_name": "OpenRouter API",
+      "protocol": "openai-chat-completions",
+      "scope": "external",
+      "base_url": "https://openrouter.ai/api/v1",
+      "default_model": "x-ai/grok-4",
+      "credential_env": "OPENROUTER_API_KEY",
+      "session_header": "",
+      "static_headers": {
+        "X-Title": "AVRONE"
+      },
+      "is_default": false
+    },
+    {
+      "id": "ollama",
+      "display_name": "Ollama local server",
+      "protocol": "openai-chat-completions",
+      "scope": "local",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "default_model": "qwen2.5:3b",
+      "credential_env": "",
+      "session_header": "",
+      "static_headers": {},
+      "is_default": false
+    },
+    {
+      "id": "custom",
+      "display_name": "Operator-configured compatible endpoint",
+      "protocol": "openai-chat-completions",
+      "scope": "operator-configured",
+      "base_url": "",
+      "default_model": "default",
+      "credential_env": "",
+      "session_header": "",
+      "static_headers": {},
+      "is_default": false
+    }
+  ]
+}

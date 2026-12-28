@@ -25,7 +25,7 @@ from typing import Any
 
 import httpx
 
-from .config import PROVIDERS, resolve_provider
+from .config import PROVIDERS, provider_request_headers, resolve_provider
 
 log = logging.getLogger("avrone.gateway")
 
@@ -180,10 +180,7 @@ class Gateway:
         headers = {"Content-Type": "application/json"}
         if up.api_key:
             headers["Authorization"] = f"Bearer {up.api_key}"
-        if session and up.provider in {"openclaw", "custom"}:
-            headers["x-openclaw-session-key"] = session
-        if up.provider == "openrouter":
-            headers["X-Title"] = "AVRONE"
+        headers.update(provider_request_headers(up.provider, session))
         body = {"model": model or up.model, "messages": sanitize_messages(messages),
                 "temperature": safe_temperature(temperature)}
         url = up.base_url.rstrip("/") + "/chat/completions"

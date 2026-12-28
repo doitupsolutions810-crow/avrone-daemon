@@ -4,9 +4,9 @@ A self-hosted chat + search system where agents don't just answer, they **work**
 they get a real terminal, a workspace, network access and Docker, they spawn
 sub-agents, and every action they take is logged and shown live on a HUD.
 
-Orchestration follows the **Grok Heavy** pattern: a squad of agents attacks the
-same request in parallel from different angles, then a **Lead** agent compares
-their work like a study group, resolves disagreements, and writes one answer.
+Orchestration uses **Parallel Specialist Synthesis**: a squad of agents investigates
+a task from different angles, then a **Lead** agent compares the evidence, resolves
+disagreements, and produces one answer.
 
 The model brain is your **OpenClaw** Gateway by default (any OpenAI-compatible
 backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
@@ -39,7 +39,7 @@ proxy to an agent container.
 | Sketch item | Where it lives |
 |---|---|
 | AVRONE chatbot/search, website/phone/app | Web UI (mobile-friendly) + REST API any app can call |
-| Chat orchestrate / Agent orchestrate | `chat` mode (one agent) / `squad` mode (Grok Heavy) |
+| Chat orchestrate / Agent orchestrate | `chat` mode (one agent) / `squad` mode (Parallel Specialist Synthesis) |
 | Agent action logs | Eternal CodeX: `/api/runs`, `/api/runs/{id}`, live Logs tab |
 | Admin-level / terminal access | `/api/terminal` + Terminal tab, gated by `AVRONE_ADMIN_TOKEN` |
 | Backend environment hosting so agents can install resources | Sovereign OS runner, `shell` tool |
@@ -74,8 +74,12 @@ OpenClaw, Claude Desktop or Cursor can call the squad.
 **Plugins.** Drop a `.py` with `def register(registry, settings)` in `plugins/`
 (examples: calculator, current_time) or publish an `avrone.plugins` entry point.
 
-**Providers.** `AVRONE_PROVIDER=openclaw|xai|openai|openrouter|ollama|custom`,
-with `AVRONE_LEAD_MODEL` for a stronger merge model. Retries with backoff.
+**Providers.** Provider IDs, factual display names, endpoints, default models,
+credential references and protocol headers live in the validated
+`avrone/provider_catalog.json` manifest. Exactly one local provider is marked
+as the default; explicit `AVRONE_PROVIDER` overrides it. Operators can select
+`openclaw`, `xai`, `openai`, `openrouter`, `ollama`, or `custom` where
+configured, and use `AVRONE_LEAD_MODEL` for a stronger merge model. Retries with backoff.
 
 **CLI.** `avrone-cli squad|chat|deep|tools|runs [--json out.json] [--quiet]`.
 

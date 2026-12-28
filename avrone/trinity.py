@@ -1,6 +1,6 @@
 """Trinity Core: the daemon kernel that orchestrates agents.
 
-Three stages, Grok Heavy style:
+Three stages, Parallel Specialist Synthesis:
   1. PLAN   - a planner splits the request into parallel angles.
   2. SQUAD  - N agents work their angle at the same time, each with real tools
               (terminal, files, network) and the power to spawn sub-agents.

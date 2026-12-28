@@ -123,9 +123,9 @@ def test_provider_presets():
     assert resolve_provider("OpenRouter", env={})[1] == "https://openrouter.ai/api/v1"
     assert resolve_provider("ollama", env={})[1:] == ("http://127.0.0.1:11434/v1", "qwen2.5:3b", "")
     # explicit values override the preset
-    assert resolve_provider("xai", "http://proxy/v1", "grok-3", "explicit", env=env) == \
-        ("xai", "http://proxy/v1", "grok-3", "explicit")
-    assert resolve_provider("custom", "http://my/v1", env={})[1] == "http://my/v1"
+    assert resolve_provider("xai", "http://127.0.0.1/v1", "grok-3", "explicit", env=env) == \
+        ("xai", "http://127.0.0.1/v1", "grok-3", "explicit")
+    assert resolve_provider("custom", "http://127.0.0.1/v1", env={})[1] == "http://127.0.0.1/v1"
     with pytest.raises(ValueError):
         resolve_provider("custom", env={})
     with pytest.raises(ValueError):

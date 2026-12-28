@@ -76,8 +76,8 @@ def test_resolve_provider_branches():
     assert config.resolve_provider(" XAI ", env={"XAI_API_KEY": "k"}) == (
         "xai", "https://api.x.ai/v1", "grok-4", "k")
     # explicit key beats env; explicit url/model beat preset
-    assert config.resolve_provider("xai", "http://x/v1", "m", "explicit", env={"XAI_API_KEY": "k"}) == (
-        "xai", "http://x/v1", "m", "explicit")
+    assert config.resolve_provider("xai", "http://127.0.0.1/v1", "m", "explicit", env={"XAI_API_KEY": "k"}) == (
+        "xai", "http://127.0.0.1/v1", "m", "explicit")
     # ollama has no key env var
     assert config.resolve_provider("ollama", env={"OLLAMA": "z"})[3] == ""
     assert config.resolve_provider(None, env={})[0] == "openclaw"

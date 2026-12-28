@@ -24,7 +24,7 @@ def env(tmp_path, monkeypatch):
             monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("AVRONE_ADMIN_TOKEN", SECRET)
     monkeypatch.setenv("AVRONE_LLM_API_KEY", SECRET)
-    monkeypatch.setenv("AVRONE_LLM_BASE_URL", "https://user:hunter2pass@llm.example/v1?api_key=abc123&x=1")
+    monkeypatch.setenv("AVRONE_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
     monkeypatch.setenv("AVRONE_SQUAD_SIZE", "5")
     monkeypatch.setenv("AVRONE_FLEET_PARENT", "https://parent.example:7777")
     monkeypatch.setenv("AVRONE_WEIRD_NOTE", "bearer abcdefghijklmnop")  # token-shaped under a harmless name
@@ -54,7 +54,6 @@ def test_text_report_redacts_everything_secret(env):
     assert "AVRONE_ADMIN_TOKEN = ***set***" in out
     assert "AVRONE_LLM_API_KEY = ***set***" in out
     assert "admin_token = ***set***" in out and "llm_api_key = ***set***" in out
-    assert "https://***@llm.example/v1?api_key=***&x=1" in out
     assert "AVRONE_WEIRD_NOTE = ***redacted (token-shaped value)***" in out
     assert "AVRONE_SQUAD_SIZE = 5" in out and "squad_size = 5" in out
     assert "AVRONE_FLEET_PARENT = https://parent.example:7777" in out
@@ -119,6 +118,11 @@ def test_bounded(env, monkeypatch):
 def test_redact_value(name, value, hidden):
     out = ti.redact_value(name, value)
     assert (value not in out) is hidden
+
+def test_redact_value_hides_credentials_in_provider_url():
+    value = "https://user:hunter2pass@llm.example/v1?api_key=abc123&x=1"
+    out = ti.redact_value("AVRONE_LLM_BASE_URL", value)
+    assert "hunter2pass" not in out and "abc123" not in out
 
 
 def test_control_chars_and_no_settings(monkeypatch):

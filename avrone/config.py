@@ -5,7 +5,10 @@ can change env vars and build a fresh Settings.
 """
 from __future__ import annotations
 
+import ipaddress
+import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -249,16 +252,149 @@ def env_file() -> Path:
 _load_dotenv(env_file())
 
 
-# ------------------------------------------------------------ provider presets
-# name -> (base_url, default model, env var holding that provider's key)
+# ------------------------------------------------------------ provider registry
+# Provider endpoints and branding metadata are data, not executable conditionals.
+# The checked-in catalog is package data and may be reviewed independently.
+PROVIDER_CATALOG_PATH = Path(__file__).with_name("provider_catalog.json")
+_PROVIDER_ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,47}\Z")
+_ENV_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,127}\Z")
+_HEADER_NAME_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}\Z")
+_LOCAL_PROVIDER_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "host.docker.internal"})
+
+
+def _is_local_provider_host(hostname: str) -> bool:
+    """Classify loopback/private targets without DNS lookups or trusting URL text."""
+    host = hostname.rstrip(".").lower()
+    if host in _LOCAL_PROVIDER_HOSTS or host.endswith((".localhost", ".local")):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return (address.is_private or address.is_loopback or address.is_link_local
+            or address.is_unspecified) and not address.is_multicast
+
+
+class ProviderCatalogError(ValueError):
+    """Invalid provider registry data; fail startup rather than guess a destination."""
+
+
+def load_provider_catalog(path: Path | str | None = None) -> dict[str, dict[str, Any]]:
+    """Load bounded provider metadata; credentials are referenced by env name, never stored here."""
+    from urllib.parse import urlsplit
+
+    source = Path(path) if path is not None else PROVIDER_CATALOG_PATH
+    try:
+        raw = source.read_bytes()
+    except OSError as exc:
+        raise ProviderCatalogError("provider catalog is unavailable") from exc
+    if len(raw) > 128 * 1024:
+        raise ProviderCatalogError("provider catalog exceeds 128 KiB")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ProviderCatalogError("provider catalog is not valid UTF-8 JSON") from exc
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        raise ProviderCatalogError("unsupported provider catalog schema")
+    entries = data.get("providers")
+    if not isinstance(entries, list) or not 1 <= len(entries) <= 64:
+        raise ProviderCatalogError("provider catalog must contain 1..64 providers")
+
+    catalog: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ProviderCatalogError("provider entries must be objects")
+        provider_id = entry.get("id")
+        display_name = entry.get("display_name")
+        protocol = entry.get("protocol")
+        scope = entry.get("scope")
+        base_url = entry.get("base_url")
+        default_model = entry.get("default_model")
+        credential_env = entry.get("credential_env")
+        if not isinstance(provider_id, str) or not _PROVIDER_ID_RE.fullmatch(provider_id):
+            raise ProviderCatalogError("provider id is invalid")
+        if provider_id in catalog:
+            raise ProviderCatalogError("duplicate provider id")
+        if not isinstance(display_name, str) or not 1 <= len(display_name) <= 100 or not display_name.isprintable():
+            raise ProviderCatalogError(f"{provider_id}: display_name is invalid")
+        if protocol != "openai-chat-completions":
+            raise ProviderCatalogError(f"{provider_id}: unsupported protocol")
+        if not isinstance(scope, str) or scope not in {"local", "external", "operator-configured"}:
+            raise ProviderCatalogError(f"{provider_id}: invalid scope")
+        if not isinstance(default_model, str) or not 1 <= len(default_model) <= 200 or not default_model.isascii() or not default_model.isprintable():
+            raise ProviderCatalogError(f"{provider_id}: default_model is invalid")
+        if not isinstance(credential_env, str) or (credential_env and not _ENV_NAME_RE.fullmatch(credential_env)):
+            raise ProviderCatalogError(f"{provider_id}: credential_env is invalid")
+        if not isinstance(base_url, str) or len(base_url) > 512:
+            raise ProviderCatalogError(f"{provider_id}: base_url is invalid")
+        if scope == "operator-configured":
+            if base_url:
+                raise ProviderCatalogError(f"{provider_id}: operator-configured endpoint must not be preselected")
+        else:
+            if not base_url.isascii() or not base_url.isprintable() or any(char.isspace() for char in base_url):
+                raise ProviderCatalogError(f"{provider_id}: base_url must be printable ASCII without whitespace")
+            try:
+                parsed = urlsplit(base_url)
+                hostname = parsed.hostname
+                parsed.port  # Accessing port validates malformed and out-of-range port values.
+            except ValueError as exc:
+                raise ProviderCatalogError(f"{provider_id}: base_url is invalid") from exc
+            if (parsed.scheme not in ({"https"} if scope == "external" else {"http", "https"})
+                    or not hostname or parsed.username or parsed.password
+                    or parsed.query or parsed.fragment):
+                raise ProviderCatalogError(f"{provider_id}: base_url must be a clean origin/path")
+            if scope == "local" and not _is_local_provider_host(hostname):
+                raise ProviderCatalogError(f"{provider_id}: local scope must target a loopback or private host")
+            if scope == "local" and parsed.scheme == "http" and hostname.lower() not in _LOCAL_PROVIDER_HOSTS:
+                raise ProviderCatalogError(f"{provider_id}: cleartext HTTP is only allowed for named local endpoints")
+        is_default = entry.get("is_default", False)
+        if not isinstance(is_default, bool):
+            raise ProviderCatalogError(f"{provider_id}: is_default must be boolean")
+        session_header = entry.get("session_header", "")
+        if (not isinstance(session_header, str) or (session_header and (not _HEADER_NAME_RE.fullmatch(session_header) or not session_header.lower().startswith("x-")))):
+            raise ProviderCatalogError(f"{provider_id}: session_header is invalid")
+        static_headers = entry.get("static_headers", {})
+        if not isinstance(static_headers, dict) or len(static_headers) > 8:
+            raise ProviderCatalogError(f"{provider_id}: static_headers must be a small object")
+        checked_headers: dict[str, str] = {}
+        for key, value in static_headers.items():
+            if (not isinstance(key, str) or not _HEADER_NAME_RE.fullmatch(key)
+                    or key.lower() in {"authorization", "proxy-authorization", "cookie", "set-cookie", "host", "content-length", "transfer-encoding", "connection", "upgrade", "proxy-connection", "keep-alive", "te", "trailer"}
+                    or not isinstance(value, str) or len(value) > 128 or not value.isprintable()):
+                raise ProviderCatalogError(f"{provider_id}: unsafe static header")
+            checked_headers[key] = value
+        catalog[provider_id] = {
+            "id": provider_id, "display_name": display_name, "protocol": protocol,
+            "scope": scope, "base_url": base_url, "default_model": default_model,
+            "credential_env": credential_env, "session_header": session_header,
+            "static_headers": checked_headers, "is_default": is_default,
+        }
+    defaults = [provider_id for provider_id, item in catalog.items() if item["is_default"]]
+    if len(defaults) != 1:
+        raise ProviderCatalogError("provider catalog must designate exactly one default provider")
+    if catalog[defaults[0]]["scope"] != "local":
+        raise ProviderCatalogError("default provider must be local; external routing requires explicit configuration")
+    return catalog
+
+
+PROVIDER_CATALOG = load_provider_catalog()
+DEFAULT_PROVIDER = next(provider_id for provider_id, item in PROVIDER_CATALOG.items() if item["is_default"])
+# Keep the existing tuple interface for callers and plugins while sourcing it from the catalog.
 PROVIDERS: dict[str, tuple[str, str, str]] = {
-    "openclaw": ("http://127.0.0.1:18789/v1", "openclaw", "OPENCLAW_GATEWAY_TOKEN"),
-    "xai": ("https://api.x.ai/v1", "grok-4", "XAI_API_KEY"),
-    "openai": ("https://api.openai.com/v1", "gpt-4.1", "OPENAI_API_KEY"),
-    "openrouter": ("https://openrouter.ai/api/v1", "x-ai/grok-4", "OPENROUTER_API_KEY"),
-    "ollama": ("http://127.0.0.1:11434/v1", "qwen2.5:3b", ""),
-    "custom": ("", "default", ""),
+    provider_id: (item["base_url"], item["default_model"], item["credential_env"])
+    for provider_id, item in PROVIDER_CATALOG.items()
 }
+
+
+def provider_request_headers(provider: str, session: str | None = None) -> dict[str, str]:
+    """Return non-secret, manifest-declared compatibility headers for one upstream."""
+    item = PROVIDER_CATALOG.get(provider)
+    if item is None:
+        return {}
+    headers = dict(item["static_headers"])
+    if session and item["session_header"]:
+        headers[item["session_header"]] = session
+    return headers
 
 
 def resolve_provider(provider: str | None, base_url: str | None = None, model: str | None = None,
@@ -269,13 +405,24 @@ def resolve_provider(provider: str | None, base_url: str | None = None, model: s
     """
     env = os.environ if env is None else env
     # round 88: '"xai"' (a compose .env keeps the quotes) raised at import, so the server never started
-    name = switch_word(provider, "openclaw") if isinstance(provider, str) else "openclaw"
+    name = switch_word(provider, DEFAULT_PROVIDER) if isinstance(provider, str) else DEFAULT_PROVIDER
     if name not in PROVIDERS:
         raise ValueError(f"Unknown AVRONE_PROVIDER {provider!r}. Choose one of: {', '.join(PROVIDERS)}")
     p_url, p_model, key_env = PROVIDERS[name]
     url = normalize_base_url(base_url or "", name) or p_url
     if not url:
         raise ValueError("AVRONE_PROVIDER=custom needs AVRONE_LLM_BASE_URL")
+    from urllib.parse import urlsplit
+    try:
+        endpoint = urlsplit(url)
+        endpoint.port  # Validate malformed and out-of-range port values.
+    except ValueError as exc:
+        raise ValueError("AVRONE_LLM_BASE_URL is invalid") from exc
+    if (endpoint.scheme not in {"http", "https"} or not endpoint.hostname
+            or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment):
+        raise ValueError("AVRONE_LLM_BASE_URL must be a clean HTTP(S) endpoint URL")
+    if endpoint.scheme == "http" and not _is_local_provider_host(endpoint.hostname):
+        raise ValueError("remote model endpoints must use HTTPS; cleartext HTTP is limited to loopback/private targets")
     key = clean_api_key(api_key if api_key else (env.get(key_env, "") if key_env else ""))
     model = _unquote(model or "") or p_model
     return name, url, model, key
@@ -393,9 +540,8 @@ def _path(name: str, default: str):
 
 @dataclass
 class Settings:
-    # --- Model backend (OpenAI-compatible). Default: a local OpenClaw Gateway. ---
-    # openclaw | xai | openai | openrouter | ollama | custom
-    provider: str = field(default_factory=_env("AVRONE_PROVIDER", "openclaw"))
+    # --- Model backend. The catalog owns the local default; explicit env overrides it. ---
+    provider: str = field(default_factory=_env("AVRONE_PROVIDER", DEFAULT_PROVIDER))
     # Empty = take from the provider preset. Explicit env values override the preset.
     llm_base_url: str = field(default_factory=_env("AVRONE_LLM_BASE_URL"))
     llm_api_key: str = field(default_factory=_env("AVRONE_LLM_API_KEY"))

@@ -12,7 +12,8 @@
       "default_model": "openclaw",
       "credential_env": "OPENCLAW_GATEWAY_TOKEN",
       "session_header": "x-openclaw-session-key",
-      "static_headers": {}
+      "static_headers": {},
+      "is_default": true
     },
     {
       "id": "xai",
@@ -23,7 +24,8 @@
       "default_model": "grok-4",
       "credential_env": "XAI_API_KEY",
       "session_header": "",
-      "static_headers": {}
+      "static_headers": {},
+      "is_default": false
     },
     {
       "id": "openai",
@@ -34,7 +36,8 @@
       "default_model": "gpt-4.1",
       "credential_env": "OPENAI_API_KEY",
       "session_header": "",
-      "static_headers": {}
+      "static_headers": {},
+      "is_default": false
     },
     {
       "id": "openrouter",
@@ -47,7 +50,8 @@
       "session_header": "",
       "static_headers": {
         "X-Title": "AVRONE"
-      }
+      },
+      "is_default": false
     },
     {
       "id": "ollama",
@@ -58,7 +62,8 @@
       "default_model": "qwen2.5:3b",
       "credential_env": "",
       "session_header": "",
-      "static_headers": {}
+      "static_headers": {},
+      "is_default": false
     },
     {
       "id": "custom",
@@ -69,7 +74,8 @@
       "default_model": "default",
       "credential_env": "",
       "session_header": "x-openclaw-session-key",
-      "static_headers": {}
+      "static_headers": {},
+      "is_default": false
     }
   ]
 }

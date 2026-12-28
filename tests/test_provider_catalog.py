@@ -5,6 +5,7 @@ import json
 import pytest
 
 from avrone.config import (
+    DEFAULT_PROVIDER,
     PROVIDERS,
     ProviderCatalogError,
     load_provider_catalog,
@@ -15,6 +16,8 @@ from avrone.config import (
 def test_checked_in_catalog_drives_legacy_provider_tuple_contract():
     catalog = load_provider_catalog()
     assert set(catalog) == {"openclaw", "xai", "openai", "openrouter", "ollama", "custom"}
+    assert DEFAULT_PROVIDER == "openclaw"
+    assert sum(bool(entry["is_default"]) for entry in catalog.values()) == 1
     for provider_id, entry in catalog.items():
         assert PROVIDERS[provider_id] == (
             entry["base_url"], entry["default_model"], entry["credential_env"]
@@ -79,3 +82,26 @@ def test_missing_or_malformed_catalog_fails_closed(tmp_path):
     malformed.write_text("{")
     with pytest.raises(ProviderCatalogError, match="valid UTF-8 JSON"):
         load_provider_catalog(malformed)
+
+
+def test_catalog_requires_exactly_one_local_default(tmp_path):
+    source = __import__("pathlib").Path(__file__).parents[1] / "avrone" / "provider_catalog.json"
+    raw = json.loads(source.read_text())
+    raw["providers"][0]["is_default"] = False
+    path = tmp_path / "providers.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ProviderCatalogError, match="exactly one default"):
+        load_provider_catalog(path)
+
+    raw["providers"][0]["is_default"] = True
+    raw["providers"][1]["is_default"] = True
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ProviderCatalogError, match="exactly one default"):
+        load_provider_catalog(path)
+
+    raw["providers"][1]["is_default"] = False
+    raw["providers"][0]["is_default"] = False
+    raw["providers"][2]["is_default"] = True
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ProviderCatalogError, match="must be local"):
+        load_provider_catalog(path)

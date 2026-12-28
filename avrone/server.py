@@ -5,6 +5,7 @@ from .config import env_num as _env_num  # noqa: E402
 from typing import Any
 
 import hmac
+import httpx
 
 import asyncio
 import json
@@ -17,7 +18,7 @@ from pathlib import Path
 
 import anyio
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -25,7 +26,7 @@ from . import __version__
 from .bootstrap import build_core, run_cleanups
 from .config import settings
 from .fusion_loopback import is_access_loopback
-from .trinity import TrinityCore, clamp_deep_rounds
+from .trinity import TrinityCore, WORKER_PROMPT, clamp_deep_rounds
 
 log = logging.getLogger("avrone.server")
 
@@ -305,7 +306,7 @@ app.add_middleware(BodyLimit)
 
 class ChatIn(BaseModel):
     message: str
-    mode: str = "squad"  # squad | chat | deep
+    mode: str = "squad"  # squad | chat | deep | agent
     squad_size: int | None = None
     first_answer: str | None = None  # deep mode: the answer to stress-test (else a squad runs first)
     rounds: int | None = None  # deep mode: max waves, clamped to 1..5 (default settings/env, else 1)
@@ -315,6 +316,34 @@ class ChatIn(BaseModel):
     checkpoint_id: str | None = None
     # squad only: netsquad placement for this request (local|network|hybrid); default AVRONE_SQUAD_DISPATCH
     dispatch: str | None = None
+    # Persistent user-created profile and conversation thread (mode=agent only).
+    agent_profile_id: str | None = None
+    thread_id: str | None = None
+
+
+class AgentProfileCreateIn(BaseModel):
+    name: str
+    base_set: str = "researcher"
+    instructions: str = ""
+
+
+class AgentProfileUpdateIn(BaseModel):
+    name: str | None = None
+    base_set: str | None = None
+    instructions: str | None = None
+
+
+class AgentMemoryIn(BaseModel):
+    key: str
+    value: str
+
+
+class AgentThreadCreateIn(BaseModel):
+    title: str = "New conversation"
+
+
+class VoiceSpeakIn(BaseModel):
+    text: str
 
 
 class TerminalIn(BaseModel):
@@ -324,6 +353,12 @@ class TerminalIn(BaseModel):
 @app.get("/")
 async def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/studio")
+async def agent_studio_index():
+    """Separate user-created agent workspace; the original AVRONE dashboard remains at /."""
+    return FileResponse(STATIC / "agent-studio.html")
 
 
 # One id for this process. The fusion relay treats a change as a restart

@@ -305,7 +305,7 @@ def load_provider_catalog(path: Path | str | None = None) -> dict[str, dict[str,
             raise ProviderCatalogError(f"{provider_id}: display_name is invalid")
         if protocol != "openai-chat-completions":
             raise ProviderCatalogError(f"{provider_id}: unsupported protocol")
-        if scope not in {"local", "external", "operator-configured"}:
+        if not isinstance(scope, str) or scope not in {"local", "external", "operator-configured"}:
             raise ProviderCatalogError(f"{provider_id}: invalid scope")
         if not isinstance(default_model, str) or not 1 <= len(default_model) <= 200 or not default_model.isascii() or not default_model.isprintable():
             raise ProviderCatalogError(f"{provider_id}: default_model is invalid")
@@ -317,12 +317,19 @@ def load_provider_catalog(path: Path | str | None = None) -> dict[str, dict[str,
             if base_url:
                 raise ProviderCatalogError(f"{provider_id}: operator-configured endpoint must not be preselected")
         else:
-            parsed = urlsplit(base_url)
+            if not base_url.isascii() or not base_url.isprintable() or any(char.isspace() for char in base_url):
+                raise ProviderCatalogError(f"{provider_id}: base_url must be printable ASCII without whitespace")
+            try:
+                parsed = urlsplit(base_url)
+                hostname = parsed.hostname
+                parsed.port  # Accessing port validates malformed and out-of-range port values.
+            except ValueError as exc:
+                raise ProviderCatalogError(f"{provider_id}: base_url is invalid") from exc
             if (parsed.scheme not in ({"https"} if scope == "external" else {"http", "https"})
-                    or not parsed.hostname or parsed.username or parsed.password
+                    or not hostname or parsed.username or parsed.password
                     or parsed.query or parsed.fragment):
                 raise ProviderCatalogError(f"{provider_id}: base_url must be a clean origin/path")
-            if scope == "local" and parsed.scheme == "http" and parsed.hostname.lower() not in _LOCAL_PROVIDER_HOSTS:
+            if scope == "local" and parsed.scheme == "http" and hostname.lower() not in _LOCAL_PROVIDER_HOSTS:
                 raise ProviderCatalogError(f"{provider_id}: cleartext HTTP is only allowed for local endpoints")
         is_default = entry.get("is_default", False)
         if not isinstance(is_default, bool):

@@ -64,8 +64,12 @@ OpenClaw, Claude Desktop or Cursor can call the squad.
 **Plugins.** Drop a `.py` with `def register(registry, settings)` in `plugins/`
 (examples: calculator, current_time) or publish an `avrone.plugins` entry point.
 
-**Providers.** `AVRONE_PROVIDER=openclaw|xai|openai|openrouter|ollama|custom`,
-with `AVRONE_LEAD_MODEL` for a stronger merge model. Retries with backoff.
+**Providers.** Provider IDs, factual display names, endpoints, default models,
+credential references and protocol headers live in the validated
+`avrone/provider_catalog.json` manifest. Exactly one local provider is marked
+as the default; explicit `AVRONE_PROVIDER` overrides it. Operators can select
+`openclaw`, `xai`, `openai`, `openrouter`, `ollama`, or `custom` where
+configured, and use `AVRONE_LEAD_MODEL` for a stronger merge model. Retries with backoff.
 
 **CLI.** `avrone-cli squad|chat|deep|tools|runs [--json out.json] [--quiet]`.
 

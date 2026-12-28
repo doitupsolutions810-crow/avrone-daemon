@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Grok-bot coherent integration layer for AVRONE-12 Lattice Runtime (A12LR).
+External agent-network integration layer for AVRONE-12 Lattice Runtime (A12LR).
 Control704 access proxy X Y Z data set code override path.
-Registers Grok-bot agents under the LangGraph supervisor + Control12 root of trust.
+Registers legacy bridge agent IDs under the LangGraph supervisor + Control12 root of trust.
 Implementation-ready; does not start external processes unless ALLOW_AGENT_EXECUTION=true.
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ def load_canonical() -> dict[str, Any]:
 
 
 def register_agents() -> dict[str, Any]:
-    """Return the coherent agent registry including Grok-bot bridge agents."""
+    """Return the agent registry, including the legacy external-bridge agents."""
     agents = [
         {
             "id": "grok-bot-supervisor",
@@ -39,14 +39,14 @@ def register_agents() -> dict[str, Any]:
         {
             "id": "grok-bot-computer-use",
             "role": "Computer / browser bridge",
-            "provider": "Grok Bot + MCP",
+            "provider": "External agent-network service + MCP",
             "status": "registered",
             "lattice": "Control12",
         },
         {
             "id": "grok-bot-github-bridge",
             "role": "Repository integration agent",
-            "provider": "GitHub + Grok",
+            "provider": "GitHub + external agent network",
             "status": "registered",
             "lattice": "Control12",
         },
@@ -73,7 +73,7 @@ def register_agents() -> dict[str, Any]:
         "gate_satisfied": gate_ok(),
         "count": len(agents),
         "agents": agents,
-        "source": "AVRONE A12LR + Grok-bot coherent integration",
+        "source": "AVRONE A12LR + external agent-network integration",
     }
 
 
@@ -91,7 +91,7 @@ def bridge_output() -> dict[str, Any]:
             "lattice": "Avrone Due’Krey / Control12-lattice-op",
         },
         "integration": {
-            "grok_bot_repository": "coherently registered under agent_registry_orchestrator",
+            "grok_bot_repository": "registered under agent_registry_orchestrator using legacy compatibility IDs",
             "mac_autopilot_zip_ref": "e05e21fe-206c-4b7a-bf2a-c52dc2dca7c9-avrone-mac-autopilot.zip (operator-supplied; not present in sandbox)",
             "cursor_agents": "bridged",
         },

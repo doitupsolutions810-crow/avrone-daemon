@@ -30,7 +30,7 @@ For example, two failed trials from one source and two passing trials from anoth
 
 ## Scope and verification status
 
-This change adds a pure, offline pooling helper and regression tests only. It is not yet wired to `Bridge`, fleet synchronization, lessons, Grok Bot, or the API; those integrations require agreeing on a stable cross-repository trial-ID and check-version contract first. The current tool environment supports repository reads and GitHub commits, but not local shell/Docker execution, so the new pytest suite and Grok Bot `verify.sh` have **not** been run here. In particular, do not interpret this commit or the test definitions as a green runtime verification.
+This change adds a pure, offline pooling helper and regression tests only. It is not yet wired to `Bridge`, fleet synchronization, lessons, the companion agent network, or the API; those integrations require agreeing on a stable cross-repository trial-ID and check-version contract first. The current tool environment supports repository reads and GitHub commits, but not local shell/Docker execution, so the new pytest suite and companion-service `verify.sh` have **not** been run here. In particular, do not interpret this commit or the test definitions as a green runtime verification.
 
 Run the focused tests and full offline suite from the repository root with:
 
@@ -39,4 +39,4 @@ python -m pytest tests/test_evidence_pool.py -q
 python -m pytest -q
 ```
 
-Run Grok Bot's Docker-backed verifier only on a host with Docker Compose, its required model storage, and both repositories checked out; see the integration contract in `integrations/grok-bot/README.md`.
+Run the companion service's Docker-backed verifier only on a host with Docker Compose, its required model storage, and both repositories checked out; see the integration contract in `integrations/grok-bot/README.md`.

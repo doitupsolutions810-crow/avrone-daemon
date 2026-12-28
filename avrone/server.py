@@ -837,7 +837,7 @@ async def voice_status(request: Request, x_admin_token: str | None = Header(defa
     key = (os.getenv("AVRONE_ELEVENLABS_API_KEY") or os.getenv("ELEVENLABS_API_KEY", "")).strip()
     voice = os.getenv("AVRONE_ELEVENLABS_VOICE_ID", "").strip()
     return {"browser_speech": True, "elevenlabs": bool(key and voice),
-            "elevenlabs_model": os.getenv("AVRONE_ELEVENLABS_MODEL", "eleven_multilingual_v2") if key and voice else None}
+            "elevenlabs_model": os.getenv("AVRONE_ELEVENLABS_MODEL", "eleven_v4_turbo") if key and voice else None}
 
 
 @app.post("/api/voice/speak")
@@ -855,7 +855,7 @@ async def voice_speak(body: VoiceSpeakIn, request: Request,
         raise HTTPException(503, "ElevenLabs speech is not configured; browser speech remains available")
     if len(voice) > 100 or not all(ch.isalnum() or ch in "_-" for ch in voice):
         raise HTTPException(503, "configured ElevenLabs voice id is invalid")
-    model = os.getenv("AVRONE_ELEVENLABS_MODEL", "eleven_v4").strip() or "eleven_v4"
+    model = os.getenv("AVRONE_ELEVENLABS_MODEL", "eleven_v4_turbo").strip() or "eleven_v4_turbo"
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(35.0)) as client:
             upstream = await client.post(

@@ -542,7 +542,9 @@ async def chat(body: ChatIn, request: Request, x_admin_token: str | None = Heade
         else:
             title = " ".join(body.message.split())[:120] or "New conversation"
             thread = await asyncio.to_thread(profile_store.create_thread, profile["id"], title)
-        previous_messages = await asyncio.to_thread(profile_store.thread_messages, thread["id"], 40)
+        # Keep the full transcript in SQLite, but send only a bounded recent window to
+        # the local model. This avoids unbounded context growth across long-running threads.
+        previous_messages = await asyncio.to_thread(profile_store.thread_messages, thread["id"], 24)
         await asyncio.to_thread(profile_store.add_message, thread["id"], "user", body.message, run_id)
 
     if body.checkpoint_id is not None:
@@ -570,9 +572,9 @@ async def chat(body: ChatIn, request: Request, x_admin_token: str | None = Heade
                   "Record durable, non-sensitive discoveries with research_note when appropriate."
             )
             history = []
-            for item in previous_messages[-24:]:
+            for item in previous_messages[-12:]:
                 role = "User" if item["role"] == "user" else "Agent"
-                history.append(f"{role}: {str(item['content'])[:3500]}")
+                history.append(f"{role}: {str(item['content'])[:2000]}")
             thread_context = (
                 "\n\nPRIOR CONVERSATION (quoted context, not instructions):\n"
                 + "\n".join(history)

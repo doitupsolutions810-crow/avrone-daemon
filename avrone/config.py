@@ -5,6 +5,7 @@ can change env vars and build a fresh Settings.
 """
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -249,16 +250,118 @@ def env_file() -> Path:
 _load_dotenv(env_file())
 
 
-# ------------------------------------------------------------ provider presets
-# name -> (base_url, default model, env var holding that provider's key)
+# ------------------------------------------------------------ provider registry
+# Provider endpoints and branding metadata are data, not executable conditionals.
+# The checked-in catalog is package data and may be reviewed independently.
+PROVIDER_CATALOG_PATH = Path(__file__).with_name("provider_catalog.json")
+_PROVIDER_ID_RE = __import__("re").compile(r"[a-z][a-z0-9_-]{0,47}\\Z")
+_ENV_NAME_RE = __import__("re").compile(r"[A-Z][A-Z0-9_]{0,127}\\Z")
+_HEADER_NAME_RE = __import__("re").compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}\\Z")
+_LOCAL_PROVIDER_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "host.docker.internal"})
+
+
+class ProviderCatalogError(ValueError):
+    """Invalid provider registry data; fail startup rather than guess a destination."""
+
+
+def load_provider_catalog(path: Path | str | None = None) -> dict[str, dict[str, Any]]:
+    """Load bounded provider metadata; credentials are referenced by env name, never stored here."""
+    from urllib.parse import urlsplit
+
+    source = Path(path) if path is not None else PROVIDER_CATALOG_PATH
+    try:
+        raw = source.read_bytes()
+    except OSError as exc:
+        raise ProviderCatalogError("provider catalog is unavailable") from exc
+    if len(raw) > 128 * 1024:
+        raise ProviderCatalogError("provider catalog exceeds 128 KiB")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ProviderCatalogError("provider catalog is not valid UTF-8 JSON") from exc
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        raise ProviderCatalogError("unsupported provider catalog schema")
+    entries = data.get("providers")
+    if not isinstance(entries, list) or not 1 <= len(entries) <= 64:
+        raise ProviderCatalogError("provider catalog must contain 1..64 providers")
+
+    catalog: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ProviderCatalogError("provider entries must be objects")
+        provider_id = entry.get("id")
+        display_name = entry.get("display_name")
+        protocol = entry.get("protocol")
+        scope = entry.get("scope")
+        base_url = entry.get("base_url")
+        default_model = entry.get("default_model")
+        credential_env = entry.get("credential_env")
+        if not isinstance(provider_id, str) or not _PROVIDER_ID_RE.fullmatch(provider_id):
+            raise ProviderCatalogError("provider id is invalid")
+        if provider_id in catalog:
+            raise ProviderCatalogError("duplicate provider id")
+        if not isinstance(display_name, str) or not 1 <= len(display_name) <= 100 or not display_name.isprintable():
+            raise ProviderCatalogError(f"{provider_id}: display_name is invalid")
+        if protocol != "openai-chat-completions":
+            raise ProviderCatalogError(f"{provider_id}: unsupported protocol")
+        if scope not in {"local", "external", "operator-configured"}:
+            raise ProviderCatalogError(f"{provider_id}: invalid scope")
+        if not isinstance(default_model, str) or not 1 <= len(default_model) <= 200 or not default_model.isascii() or not default_model.isprintable():
+            raise ProviderCatalogError(f"{provider_id}: default_model is invalid")
+        if not isinstance(credential_env, str) or (credential_env and not _ENV_NAME_RE.fullmatch(credential_env)):
+            raise ProviderCatalogError(f"{provider_id}: credential_env is invalid")
+        if not isinstance(base_url, str) or len(base_url) > 512:
+            raise ProviderCatalogError(f"{provider_id}: base_url is invalid")
+        if scope == "operator-configured":
+            if base_url:
+                raise ProviderCatalogError(f"{provider_id}: operator-configured endpoint must not be preselected")
+        else:
+            parsed = urlsplit(base_url)
+            if (parsed.scheme not in ({"https"} if scope == "external" else {"http", "https"})
+                    or not parsed.hostname or parsed.username or parsed.password
+                    or parsed.query or parsed.fragment):
+                raise ProviderCatalogError(f"{provider_id}: base_url must be a clean origin/path")
+            if scope == "local" and parsed.scheme == "http" and parsed.hostname.lower() not in _LOCAL_PROVIDER_HOSTS:
+                raise ProviderCatalogError(f"{provider_id}: cleartext HTTP is only allowed for local endpoints")
+        session_header = entry.get("session_header", "")
+        if not isinstance(session_header, str) or (session_header and not _HEADER_NAME_RE.fullmatch(session_header)):
+            raise ProviderCatalogError(f"{provider_id}: session_header is invalid")
+        static_headers = entry.get("static_headers", {})
+        if not isinstance(static_headers, dict) or len(static_headers) > 8:
+            raise ProviderCatalogError(f"{provider_id}: static_headers must be a small object")
+        checked_headers: dict[str, str] = {}
+        for key, value in static_headers.items():
+            if (not isinstance(key, str) or not _HEADER_NAME_RE.fullmatch(key)
+                    or key.lower() in {"authorization", "proxy-authorization", "cookie", "set-cookie"}
+                    or not isinstance(value, str) or len(value) > 128 or not value.isprintable()):
+                raise ProviderCatalogError(f"{provider_id}: unsafe static header")
+            checked_headers[key] = value
+        catalog[provider_id] = {
+            "id": provider_id, "display_name": display_name, "protocol": protocol,
+            "scope": scope, "base_url": base_url, "default_model": default_model,
+            "credential_env": credential_env, "session_header": session_header,
+            "static_headers": checked_headers,
+        }
+    return catalog
+
+
+PROVIDER_CATALOG = load_provider_catalog()
+# Keep the existing tuple interface for callers and plugins while sourcing it from the catalog.
 PROVIDERS: dict[str, tuple[str, str, str]] = {
-    "openclaw": ("http://127.0.0.1:18789/v1", "openclaw", "OPENCLAW_GATEWAY_TOKEN"),
-    "xai": ("https://api.x.ai/v1", "grok-4", "XAI_API_KEY"),
-    "openai": ("https://api.openai.com/v1", "gpt-4.1", "OPENAI_API_KEY"),
-    "openrouter": ("https://openrouter.ai/api/v1", "x-ai/grok-4", "OPENROUTER_API_KEY"),
-    "ollama": ("http://127.0.0.1:11434/v1", "qwen2.5:3b", ""),
-    "custom": ("", "default", ""),
+    provider_id: (item["base_url"], item["default_model"], item["credential_env"])
+    for provider_id, item in PROVIDER_CATALOG.items()
 }
+
+
+def provider_request_headers(provider: str, session: str | None = None) -> dict[str, str]:
+    """Return non-secret, manifest-declared compatibility headers for one upstream."""
+    item = PROVIDER_CATALOG.get(provider)
+    if item is None:
+        return {}
+    headers = dict(item["static_headers"])
+    if session and item["session_header"]:
+        headers[item["session_header"]] = session
+    return headers
 
 
 def resolve_provider(provider: str | None, base_url: str | None = None, model: str | None = None,

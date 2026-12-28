@@ -152,3 +152,71 @@ def test_voice_status_and_missing_elevenlabs_configuration(studio_client, monkey
     assert status.json()["elevenlabs"] is False
     speak = studio_client.post("/api/voice/speak", json={"text": "Hello."})
     assert speak.status_code == 503
+
+@pytest.mark.asyncio
+async def test_concurrent_runs_for_one_profile_are_serialized(studio_client, monkeypatch):
+    import asyncio
+    from starlette.requests import Request
+    from avrone import server
+
+    profile = studio_client.post("/api/agent-profiles", json={"name": "Serial Agent"}).json()["profile"]
+    active = 0
+    peak = 0
+
+    class FakeCodex:
+        def emit(self, *args, **kwargs):
+            pass
+
+    class FakeCore:
+        codex = FakeCodex()
+
+        def _lessons_block(self, run_id, task):
+            return ""
+
+        async def run_agent(self, *args, **kwargs):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.05)
+            active -= 1
+            return "Serialized answer."
+
+    monkeypatch.setitem(server.state, "core", FakeCore())
+    request = Request({
+        "type": "http",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/chat",
+        "raw_path": b"/api/chat",
+        "query_string": b"",
+        "headers": [],
+        "client": ("127.0.0.1", 43210),
+        "server": ("127.0.0.1", 8710),
+        "http_version": "1.1",
+    })
+
+    async def send(message):
+        body = server.ChatIn(
+            message=message,
+            mode="agent",
+            agent_profile_id=profile["id"],
+        )
+        return await server.chat(body, request, None)
+
+    first, second = await asyncio.gather(
+        send("First concurrent request"),
+        send("Second concurrent request"),
+    )
+    assert first["answer"] == second["answer"] == "Serialized answer."
+    assert first["thread_id"] != second["thread_id"]
+    assert peak == 1
+
+    first_history = await asyncio.to_thread(
+        server._agent_profile_store().thread_messages, first["thread_id"], 10,
+    )
+    second_history = await asyncio.to_thread(
+        server._agent_profile_store().thread_messages, second["thread_id"], 10,
+    )
+    assert [row["role"] for row in first_history] == ["user", "assistant"]
+    assert [row["role"] for row in second_history] == ["user", "assistant"]
+

@@ -11,6 +11,16 @@ their work like a study group, resolves disagreements, and writes one answer.
 The model brain is your **OpenClaw** Gateway by default (any OpenAI-compatible
 backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
 
+## Security defaults
+
+AVRONE's API process needs network access for model providers and explicit web-fetch tools.
+Agent sandbox containers are separate: `AVRONE_ALLOW_NETWORK=false` is the default, so
+shell-capable agents do not receive unrestricted outbound networking. Only set
+`AVRONE_ALLOW_NETWORK=true` after placing a governed egress proxy or equivalent
+allowlist in the path and reviewing the destinations. Keep the API bound to loopback
+unless it is behind authenticated access, and never expose the Docker socket or its
+proxy to an agent container.
+
 ## Architecture (from the sketch)
 
 ```

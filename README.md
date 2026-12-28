@@ -4,9 +4,9 @@ A self-hosted chat + search system where agents don't just answer, they **work**
 they get a real terminal, a workspace, network access and Docker, they spawn
 sub-agents, and every action they take is logged and shown live on a HUD.
 
-Orchestration follows the **Grok Heavy** pattern: a squad of agents attacks the
-same request in parallel from different angles, then a **Lead** agent compares
-their work like a study group, resolves disagreements, and writes one answer.
+Orchestration uses **Parallel Specialist Synthesis**: a squad of agents investigates
+a task from different angles, then a **Lead** agent compares the evidence, resolves
+disagreements, and produces one answer.
 
 The model brain is your **OpenClaw** Gateway by default (any OpenAI-compatible
 backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
@@ -29,7 +29,7 @@ backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
 | Sketch item | Where it lives |
 |---|---|
 | AVRONE chatbot/search, website/phone/app | Web UI (mobile-friendly) + REST API any app can call |
-| Chat orchestrate / Agent orchestrate | `chat` mode (one agent) / `squad` mode (Grok Heavy) |
+| Chat orchestrate / Agent orchestrate | `chat` mode (one agent) / `squad` mode (Parallel Specialist Synthesis) |
 | Agent action logs | Eternal CodeX: `/api/runs`, `/api/runs/{id}`, live Logs tab |
 | Admin-level / terminal access | `/api/terminal` + Terminal tab, gated by `AVRONE_ADMIN_TOKEN` |
 | Backend environment hosting so agents can install resources | Sovereign OS runner, `shell` tool |

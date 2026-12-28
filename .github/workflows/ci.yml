@@ -35,6 +35,10 @@ jobs:
             done
             exit 1
           }
+      - name: Test agent egress allowlist policy
+        run: node --test docker/agent-egress/*.test.mjs
+      - name: Validate egress proxy launcher
+        run: sh -n scripts/avrone-egress-proxy-up.sh
       - name: Validate Docker Compose configuration
         run: |
           cp .env.example .env

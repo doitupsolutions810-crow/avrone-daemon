@@ -6,4 +6,5 @@ COPY --chown=1000:1000 docker/agent-egress/egress-proxy.mjs /app/egress-proxy.mj
 COPY --chown=1000:1000 docker/agent-egress/public-url.mjs /app/public-url.mjs
 USER 1000:1000
 EXPOSE 3128
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:3128/_health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 ENTRYPOINT ["node", "/app/egress-proxy.mjs"]

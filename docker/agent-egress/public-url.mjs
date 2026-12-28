@@ -17,6 +17,39 @@ function inIpv4Range(address, base, prefix) {
   return (value & mask) === (network & mask);
 }
 
+const DNS_LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
+
+function normalizeDnsHost(value) {
+  if (typeof value !== 'string') return null;
+  const host = value.trim().toLowerCase().replace(/\.$/, '');
+  if (!host || host.length > 253 || isIP(host) || !host.includes('.')) return null;
+  const labels = host.split('.');
+  if (labels.some(label => !DNS_LABEL.test(label))) return null;
+  return host;
+}
+
+/**
+ * Parse comma-separated exact DNS names. Wildcards, IP literals, URLs and ports
+ * are deliberately rejected: each allowed CONNECT destination is operator-selected.
+ */
+export function parseExactHostAllowlist(raw) {
+  if (typeof raw !== 'string') throw new Error('invalid_egress_allowlist');
+  const value = raw.trim();
+  if (!value) return new Set();
+  const hosts = new Set();
+  for (const entry of value.split(',')) {
+    const host = normalizeDnsHost(entry);
+    if (!host) throw new Error('invalid_egress_allowlist');
+    hosts.add(host);
+  }
+  return hosts;
+}
+
+export function isExactHostAllowed(host, allowedHosts) {
+  const normalized = normalizeDnsHost(host);
+  return Boolean(normalized && allowedHosts instanceof Set && allowedHosts.has(normalized));
+}
+
 export function isPublicIp(address) {
   const version = isIP(address);
   if (version === 4) {

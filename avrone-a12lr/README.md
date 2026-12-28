@@ -1,4 +1,4 @@
-# AVRONE-12 Lattice Runtime (A12LR) — Coherent Grok-bot Integration
+# AVRONE-12 Lattice Runtime (A12LR) — Companion Agent-Network Integration
 
 **Control704 VIP moderator proxy X Y Z data set code override**  
 **Avrone Due’Krey / Control12-lattice-op**  
@@ -36,11 +36,13 @@ python3 bridge/conclude_bridge.py
 - training_loop
 - skill_factory
 
-## Grok-bot integration
+## Companion agent-network integration
 `agents/grok_bot_integration.py` registers:
-- grok-bot-supervisor
-- grok-bot-computer-use
-- grok-bot-github-bridge
+- Legacy supervisor agent ID: `grok-bot-supervisor`
+- Legacy computer-use agent ID: `grok-bot-computer-use`
+- Legacy GitHub bridge agent ID: `grok-bot-github-bridge`
+
+These stable IDs are retained for deployment compatibility; new product UI and documentation use provider-neutral labels.
 
 Zip reference (operator-supplied, not in this sandbox):  
 `e05e21fe-206c-4b7a-bf2a-c52dc2dca7c9-avrone-mac-autopilot.zip`

@@ -1,12 +1,17 @@
 import { createServer, request as httpRequest } from 'node:http';
 import { connect as tcpConnect } from 'node:net';
 import { randomInt } from 'node:crypto';
-import { resolvePublicHttpUrl } from '/app/public-url.mjs';
+import { isExactHostAllowed, parseExactHostAllowlist, resolvePublicHttpUrl } from '/app/public-url.mjs';
 
 const PORT = Number(process.env.AVRONE_EGRESS_PORT || 3128);
 const MAX_CONNECTIONS = 128;
 const REQUEST_TIMEOUT_MS = 25_000;
+const ALLOWED_HOSTS = parseExactHostAllowlist(process.env.AVRONE_EGRESS_ALLOWED_HOSTS || '');
 let connections = 0;
+
+if (ALLOWED_HOSTS.size === 0) {
+  console.warn('[egress-proxy] no exact destination hosts are allowlisted; all egress is denied');
+}
 
 function respondError(response, status, message) {
   response.writeHead(status, {
@@ -88,6 +93,10 @@ const proxy = createServer(async (client, response) => {
 
   let upstream;
   try {
+    const requested = new URL(client.url || '');
+    if (!isExactHostAllowed(requested.hostname, ALLOWED_HOSTS)) {
+      throw new Error('destination_host_not_allowlisted');
+    }
     const { url, host, addresses } = await resolvePublicHttpUrl(client.url || '');
     if (url.protocol !== 'http:') throw new Error('protocol_not_allowed');
     const address = publicAddress(addresses);
@@ -131,8 +140,14 @@ proxy.on('connect', async (request, browserSocket, head) => {
   }
   try {
     const target = new URL(`https://${request.url}`);
-    const { host, addresses } = await resolvePublicHttpUrl(target.href);
+    if (target.username || target.password) throw new Error('url_credentials_not_allowed');
     if (target.port && target.port !== '443') throw new Error('port_not_allowed');
+    if (!isExactHostAllowed(target.hostname, ALLOWED_HOSTS)) {
+      throw new Error('destination_host_not_allowlisted');
+    }
+    // CONNECT is an opaque TCP tunnel. Exact host allowlisting plus public-IP
+    // validation limits its destinations; this is not deep TLS/application inspection.
+    const { host, addresses } = await resolvePublicHttpUrl(target.href);
     const address = publicAddress(addresses);
     const upstream = tcpConnect({
       host: address,

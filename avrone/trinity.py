@@ -1137,27 +1137,33 @@ class TrinityCore:
     def _task_boundary_error(self, ctx: AgentContext, name: str, tool: str,
                              args: Any, step: int) -> str | None:
         """Block literal sibling-marker reuse and extra calls under an exact-once assignment."""
-        scoped = bool(ctx.boundary_owned_markers or ctx.boundary_forbidden_markers
-                      or (ctx.boundary_exact_once and ctx.boundary_expected_tool))
+        # Foreign/minimal contexts are permitted for unscoped tool execution.
+        # Missing boundary metadata must not break ordinary observability/tool calls.
+        owned_markers = getattr(ctx, "boundary_owned_markers", ())
+        forbidden_markers = getattr(ctx, "boundary_forbidden_markers", {})
+        exact_once = bool(getattr(ctx, "boundary_exact_once", False))
+        expected_tool = getattr(ctx, "boundary_expected_tool", None)
+        tool_counts = getattr(ctx, "boundary_tool_counts", {})
+        marker_counts = getattr(ctx, "boundary_marker_counts", {})
+        scoped = bool(owned_markers or forbidden_markers or (exact_once and expected_tool))
         if not scoped:
             return None
         try:
             payload = json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)
         except (TypeError, ValueError, RecursionError):
             payload = str(args)
-        marker = next((m for m in sorted(ctx.boundary_forbidden_markers, key=len, reverse=True)
+        marker = next((m for m in sorted(forbidden_markers, key=len, reverse=True)
                        if m in payload), None)
-        owner = ctx.boundary_forbidden_markers.get(marker) if marker else None
+        owner = forbidden_markers.get(marker) if marker else None
         reason = "sibling_marker" if marker else ""
-        if marker is None and ctx.boundary_exact_once and ctx.boundary_expected_tool:
-            expected = ctx.boundary_expected_tool
-            if tool != expected:
+        if marker is None and exact_once and expected_tool:
+            if tool != expected_tool:
                 reason = "unexpected_tool"
-            elif ctx.boundary_tool_counts.get(expected, 0) >= 1:
+            elif tool_counts.get(expected_tool, 0) >= 1:
                 reason = "tool_call_reused"
-        if marker is None and not reason and ctx.boundary_exact_once:
-            marker = next((m for m in ctx.boundary_owned_markers
-                           if m in payload and ctx.boundary_marker_counts.get(m, 0) >= 1), None)
+        if marker is None and not reason and exact_once:
+            marker = next((m for m in owned_markers
+                           if m in payload and marker_counts.get(m, 0) >= 1), None)
             reason = "marker_reused" if marker else ""
         if marker is not None or reason:
             violation = {"marker": marker or "", "owner": str(owner or ctx.role or "this agent"),
@@ -1173,16 +1179,16 @@ class TrinityCore:
             else:
                 detail = f"the {ctx.boundary_expected_tool or 'assigned'} tool has already been called once"
             return f"ERROR: task-boundary guard blocked this call: {detail}; the tool did not run."
-        if ctx.boundary_exact_once and ctx.boundary_expected_tool:
-            if tool == ctx.boundary_expected_tool:
-                ctx.boundary_tool_counts[tool] = ctx.boundary_tool_counts.get(tool, 0) + 1
-        for own in ctx.boundary_owned_markers:
+        if exact_once and expected_tool and tool == expected_tool:
+            tool_counts[tool] = tool_counts.get(tool, 0) + 1
+        for own in owned_markers:
             if own in payload:
-                ctx.boundary_marker_counts[own] = ctx.boundary_marker_counts.get(own, 0) + 1
+                marker_counts[own] = marker_counts.get(own, 0) + 1
         return None
 
     def _record_task_boundary_result(self, ctx: AgentContext, args: Any, output: str, tool: str) -> None:
-        if not ctx.boundary_owned_markers:
+        owned_markers = getattr(ctx, "boundary_owned_markers", ())
+        if not owned_markers:
             return
         try:
             payload = json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)
@@ -1195,7 +1201,7 @@ class TrinityCore:
             status = "failed"
         else:
             status = "unverified"
-        for marker in ctx.boundary_owned_markers:
+        for marker in owned_markers:
             if marker in payload:
                 ctx.boundary_marker_outcomes.setdefault(marker, []).append(status)
                 self.codex.emit(ctx.run_id, "task.boundary.marker_result", ctx.name,

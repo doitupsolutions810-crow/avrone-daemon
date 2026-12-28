@@ -35,6 +35,20 @@ def test_host_rejects(raw):
         netdiag._host({"host": raw} if raw is not None else {})
 
 
+@pytest.mark.parametrize("raw", [True, False, 0, [], {}, [None]])
+def test_host_rejects_non_string_values(raw):
+    with pytest.raises(ValueError):
+        netdiag._host({"host": raw})
+
+
+def test_rdap_non_string_query_is_rejected_before_network(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("non-string RDAP query must not start network I/O")
+    monkeypatch.setattr(netdiag, "_client", forbidden)
+    with pytest.raises(ValueError, match="query must be a string"):
+        run(netdiag.t_rdap_whois(None, {"query": [None]}))
+
+
 def test_is_ip():
     assert netdiag._is_ip("::1") and netdiag._is_ip("8.8.8.8")
     assert not netdiag._is_ip("example.com") and not netdiag._is_ip("999.1.1.1")

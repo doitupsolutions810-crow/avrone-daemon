@@ -324,6 +324,9 @@ def load_provider_catalog(path: Path | str | None = None) -> dict[str, dict[str,
                 raise ProviderCatalogError(f"{provider_id}: base_url must be a clean origin/path")
             if scope == "local" and parsed.scheme == "http" and parsed.hostname.lower() not in _LOCAL_PROVIDER_HOSTS:
                 raise ProviderCatalogError(f"{provider_id}: cleartext HTTP is only allowed for local endpoints")
+        is_default = entry.get("is_default", False)
+        if not isinstance(is_default, bool):
+            raise ProviderCatalogError(f"{provider_id}: is_default must be boolean")
         session_header = entry.get("session_header", "")
         if (not isinstance(session_header, str) or (session_header and (not _HEADER_NAME_RE.fullmatch(session_header) or not session_header.lower().startswith("x-")))):
             raise ProviderCatalogError(f"{provider_id}: session_header is invalid")
@@ -341,12 +344,18 @@ def load_provider_catalog(path: Path | str | None = None) -> dict[str, dict[str,
             "id": provider_id, "display_name": display_name, "protocol": protocol,
             "scope": scope, "base_url": base_url, "default_model": default_model,
             "credential_env": credential_env, "session_header": session_header,
-            "static_headers": checked_headers,
+            "static_headers": checked_headers, "is_default": is_default,
         }
+    defaults = [provider_id for provider_id, item in catalog.items() if item["is_default"]]
+    if len(defaults) != 1:
+        raise ProviderCatalogError("provider catalog must designate exactly one default provider")
+    if catalog[defaults[0]]["scope"] != "local":
+        raise ProviderCatalogError("default provider must be local; external routing requires explicit configuration")
     return catalog
 
 
 PROVIDER_CATALOG = load_provider_catalog()
+DEFAULT_PROVIDER = next(provider_id for provider_id, item in PROVIDER_CATALOG.items() if item["is_default"])
 # Keep the existing tuple interface for callers and plugins while sourcing it from the catalog.
 PROVIDERS: dict[str, tuple[str, str, str]] = {
     provider_id: (item["base_url"], item["default_model"], item["credential_env"])
@@ -373,7 +382,7 @@ def resolve_provider(provider: str | None, base_url: str | None = None, model: s
     """
     env = os.environ if env is None else env
     # round 88: '"xai"' (a compose .env keeps the quotes) raised at import, so the server never started
-    name = switch_word(provider, "openclaw") if isinstance(provider, str) else "openclaw"
+    name = switch_word(provider, DEFAULT_PROVIDER) if isinstance(provider, str) else DEFAULT_PROVIDER
     if name not in PROVIDERS:
         raise ValueError(f"Unknown AVRONE_PROVIDER {provider!r}. Choose one of: {', '.join(PROVIDERS)}")
     p_url, p_model, key_env = PROVIDERS[name]
@@ -497,9 +506,8 @@ def _path(name: str, default: str):
 
 @dataclass
 class Settings:
-    # --- Model backend (OpenAI-compatible). Default: a local OpenClaw Gateway. ---
-    # openclaw | xai | openai | openrouter | ollama | custom
-    provider: str = field(default_factory=_env("AVRONE_PROVIDER", "openclaw"))
+    # --- Model backend. The catalog owns the local default; explicit env overrides it. ---
+    provider: str = field(default_factory=_env("AVRONE_PROVIDER", DEFAULT_PROVIDER))
     # Empty = take from the provider preset. Explicit env values override the preset.
     llm_base_url: str = field(default_factory=_env("AVRONE_LLM_BASE_URL"))
     llm_api_key: str = field(default_factory=_env("AVRONE_LLM_API_KEY"))

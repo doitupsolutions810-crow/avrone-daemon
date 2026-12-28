@@ -53,6 +53,13 @@ FORMAT = "avrone-agentpack/1"
 MANIFEST, MEMORY = "manifest.json", "memory.json"
 HOME_PREFIX = "home/"
 MAX_MEMBERS = 20000
+COOPERATIVE_YIELD_EVERY = 32  # let the asyncio loop acquire the GIL during large pack operations
+
+
+def _cooperate(index: int) -> None:
+    """Yield the GIL periodically while a worker processes many small Python-level records."""
+    if index and index % COOPERATIVE_YIELD_EVERY == 0:
+        time.sleep(0)
 INDEX_DIR = "agentpacks"
 NAME_MAX_BYTES = 255       # one path component (APFS, ext4, exFAT)
 PATH_MAX_BYTES = 1000      # whole relative path, under macOS PATH_MAX (1024) with room for the root
@@ -442,6 +449,7 @@ def read_pack(bundle: bytes) -> tuple[dict[str, Any], list[dict[str, Any]], dict
                 blobs[rel] = data
             else:
                 raise PackError(f"unexpected member {m.name!r}")
+            _cooperate(count)
     except RecursionError:
         # round 110: tarfile follows each GNU longname/longlink or pax header into the next header
         # recursively; a few thousand chained headers raised RecursionError out of read_pack (a 500
@@ -488,11 +496,12 @@ def read_pack(bundle: bytes) -> tuple[dict[str, Any], list[dict[str, Any]], dict
     if set(listed) != set(blobs):
         raise PackError("pack files do not match the manifest")
     total = 0
-    for rel, e in listed.items():
+    for index, (rel, e) in enumerate(listed.items(), 1):
         data = blobs[rel]
         if len(data) != e.get("size") or _sha(data) != e.get("sha256"):
             raise PackError(f"hash/size mismatch for {rel!r} (tampered pack)")
         total += len(data)
+        _cooperate(index)
     if total > quota:
         raise PackError(f"pack holds {total} bytes; over the agent-fs quota of {quota} bytes")
     _check_names(blobs)
@@ -600,7 +609,7 @@ def _install(root: Path, workspace: Path, data_dir: Path, manifest: dict[str, An
     try:
         tmp.mkdir(mode=0o700)
         by_path = {e["path"]: e for e in manifest["files"]}
-        for rel, data in sorted(blobs.items()):
+        for index, (rel, data) in enumerate(sorted(blobs.items()), 1):
             dest = (tmp / rel).resolve()
             if not dest.is_relative_to(tmp.resolve()):
                 raise PackError(f"path escapes the agent dir: {rel!r}")
@@ -614,6 +623,7 @@ def _install(root: Path, workspace: Path, data_dir: Path, manifest: dict[str, An
                 os.utime(dest, (mt, mt))
             except (OSError, OverflowError, ValueError):
                 pass
+            _cooperate(index)
         if target.exists():
             old = root / f".old-{aid}-{os.getpid()}-{secrets.token_hex(6)}"
             os.replace(target, old)

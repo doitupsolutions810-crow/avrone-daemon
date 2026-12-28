@@ -235,9 +235,9 @@ Note: companion workflow `.github/workflows/squad-round-notify.yml` failed on th
 Most recent CI workflow run on branch `descent/xcv-trust-gates`: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/52326482552 (run 3133, SHA ca14d8a7f3569cfc16aa313218614af470a6b55d) completed with conclusion **success**.
 
 Jobs completed with real runners assigned:
-- test (3.11): runner_id 1000020857, runner_name "GitHub Actions 1000020857"
-- docker-verify: runner_id 1000020858, runner_name "GitHub Actions 1000020858"
-- test (3.12): runner_id 1000020859, runner_name "GitHub Actions 1000020859"
+- test (3.11): runner_id 1000020885, runner_name "GitHub Actions 1000020885"
+- test (3.12): runner_id 1000020886, runner_name "GitHub Actions 1000020886"
+- docker-verify: runner_id 1000020887, runner_name "GitHub Actions 1000020887"
 
 No runner ID zero, blank name, or logs 404 observed. All steps succeeded, including checkout, pytest tests, image build, and docker-verify (which executed Verify.sh as non-root).
 
@@ -265,5 +265,24 @@ Verify.sh exists at the repo root on the branch. The docker-verify job is presen
 On main, most recent CI workflow run: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/51799210504 (run 3059, SHA 3dc19a6a04bb678a10b801d7d707797146358bd2) completed with conclusion **success**. Recent scheduled runs on main (agent-squad-campaign run 57, model-bench) also succeeded.
 
 Note: companion workflow `.github/workflows/squad-round-notify.yml` failed on the same push (run 820, conclusion failure, no jobs started — known account-wide no-runner / provisioning fault), but this is not the primary CI workflow under examination. No runs are queued or in progress.
+
+**Status: CI green on descent/xcv-trust-gates with real runners.** Report success and recommend pausing this automation. No force-push. Do not delete branches.
+
+## CI Status Check 2026-12-28T18:05Z (head afb17e13)
+
+Most recent CI workflow run on branch `descent/xcv-trust-gates`: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/52344964998 (run 3142, SHA afb17e1343d0c8037886f35971cd70f4d9f1dbcc) completed with conclusion **success**.
+
+Jobs completed with real runners assigned:
+- test (3.12): runner_id 1000020950, runner_name "GitHub Actions 1000020950"
+- docker-verify: runner_id 1000020951, runner_name "GitHub Actions 1000020951"
+- test (3.11): runner_id 1000020952, runner_name "GitHub Actions 1000020952"
+
+No runner ID zero, blank name, or logs 404 observed. All steps succeeded, including checkout, pytest tests, image build, and docker-verify (which executed Verify.sh as non-root).
+
+Verify.sh exists at the repo root on the branch. The docker-verify job is present in .github/workflows/ci.yml (runs-on ubuntu-24.04; builds image and runs Verify.sh).
+
+On main, most recent CI workflow run: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/52351613399 (run 3148, SHA 65439bacefb081419634ddc2d1194c85930bca94) completed with conclusion **failure**. An Agent squad campaign run is in progress. Prior CI on main (run 3143) succeeded.
+
+Note: companion workflow `.github/workflows/squad-round-notify.yml` failed on the same push (run 821, conclusion failure, no jobs started — known account-wide no-runner / provisioning fault), but this is not the primary CI workflow under examination. No runs are queued or in progress on the target branch.
 
 **Status: CI green on descent/xcv-trust-gates with real runners.** Report success and recommend pausing this automation. No force-push. Do not delete branches.

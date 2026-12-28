@@ -16,7 +16,7 @@ AVRONE exposes one product identity and a provider-neutral orchestration API. Ex
 - the environment-variable name containing an optional credential;
 - any protocol-specific request headers.
 
-The catalog stores credential *names*, never credential values. Secrets stay in the operator's environment or secret store. Custom endpoints have no preselected destination. Adding an external endpoint requires HTTPS; cleartext HTTP is allowed only for the explicitly local loopback names in the loader's policy.
+The catalog stores credential *names*, never credential values. Secrets stay in the operator's environment or secret store. Custom endpoints have no preselected destination. A catalog entry marked external must use HTTPS; cleartext HTTP in checked-in local presets is limited to the named local endpoints. The legacy operator-supplied base-URL override remains supported for compatibility, so operators must use HTTPS for remote targets and reserve cleartext HTTP for a trusted local/private network.
 
 The existing `AVRONE_PROVIDER`, `AVRONE_LLM_BASE_URL`, `AVRONE_LLM_MODEL`, `AVRONE_LLM_API_KEY` and fallback configuration remain supported. Explicit operator values continue to override catalog defaults. Provider changes do not alter agent permissions, memory access, Docker isolation or tool authorization.
 

@@ -5,6 +5,7 @@ can change env vars and build a fresh Settings.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -261,6 +262,19 @@ _HEADER_NAME_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}\Z")
 _LOCAL_PROVIDER_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "host.docker.internal"})
 
 
+def _is_local_provider_host(hostname: str) -> bool:
+    """Classify loopback/private targets without DNS lookups or trusting URL text."""
+    host = hostname.rstrip(".").lower()
+    if host in _LOCAL_PROVIDER_HOSTS or host.endswith((".localhost", ".local")):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return (address.is_private or address.is_loopback or address.is_link_local
+            or address.is_unspecified) and not address.is_multicast
+
+
 class ProviderCatalogError(ValueError):
     """Invalid provider registry data; fail startup rather than guess a destination."""
 
@@ -329,8 +343,10 @@ def load_provider_catalog(path: Path | str | None = None) -> dict[str, dict[str,
                     or not hostname or parsed.username or parsed.password
                     or parsed.query or parsed.fragment):
                 raise ProviderCatalogError(f"{provider_id}: base_url must be a clean origin/path")
+            if scope == "local" and not _is_local_provider_host(hostname):
+                raise ProviderCatalogError(f"{provider_id}: local scope must target a loopback or private host")
             if scope == "local" and parsed.scheme == "http" and hostname.lower() not in _LOCAL_PROVIDER_HOSTS:
-                raise ProviderCatalogError(f"{provider_id}: cleartext HTTP is only allowed for local endpoints")
+                raise ProviderCatalogError(f"{provider_id}: cleartext HTTP is only allowed for named local endpoints")
         is_default = entry.get("is_default", False)
         if not isinstance(is_default, bool):
             raise ProviderCatalogError(f"{provider_id}: is_default must be boolean")
@@ -396,6 +412,17 @@ def resolve_provider(provider: str | None, base_url: str | None = None, model: s
     url = normalize_base_url(base_url or "", name) or p_url
     if not url:
         raise ValueError("AVRONE_PROVIDER=custom needs AVRONE_LLM_BASE_URL")
+    from urllib.parse import urlsplit
+    try:
+        endpoint = urlsplit(url)
+        endpoint.port  # Validate malformed and out-of-range port values.
+    except ValueError as exc:
+        raise ValueError("AVRONE_LLM_BASE_URL is invalid") from exc
+    if (endpoint.scheme not in {"http", "https"} or not endpoint.hostname
+            or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment):
+        raise ValueError("AVRONE_LLM_BASE_URL must be a clean HTTP(S) endpoint URL")
+    if endpoint.scheme == "http" and not _is_local_provider_host(endpoint.hostname):
+        raise ValueError("remote model endpoints must use HTTPS; cleartext HTTP is limited to loopback/private targets")
     key = clean_api_key(api_key if api_key else (env.get(key_env, "") if key_env else ""))
     model = _unquote(model or "") or p_model
     return name, url, model, key

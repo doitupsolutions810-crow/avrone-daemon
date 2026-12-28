@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, feat/provider-registry-compliance-2026-12-28]
   pull_request:
   workflow_dispatch:
 permissions:

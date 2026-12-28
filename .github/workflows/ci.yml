@@ -40,6 +40,8 @@ jobs:
           cp .env.example .env
           trap 'rm -f .env' EXIT
           docker compose config --quiet
+      - name: Validate provider registry contract
+        run: pytest -q tests/test_provider_catalog.py
       - name: Generate current master prompt for verification
         run: python tools/make_master_prompt.py
       - name: Upload generated master prompt for verification

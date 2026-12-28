@@ -31,16 +31,13 @@ log = logging.getLogger("avrone.server")
 
 STATIC = Path(__file__).parent / "static"
 state: dict = {}
-# A user-created profile has one persistent agent home and memory namespace. Serialize
-# overlapping requests for that profile so two chats cannot mutate the same home at once.
-_AGENT_PROFILE_RUN_LOCKS: dict[str, asyncio.Lock] = {}
-
-
 def _agent_profile_run_lock(profile_id: str) -> asyncio.Lock:
-    lock = _AGENT_PROFILE_RUN_LOCKS.get(profile_id)
+    """One lock per profile for this live server lifespan (and event loop)."""
+    locks = state.setdefault("profile_run_locks", {})
+    lock = locks.get(profile_id)
     if lock is None:
         lock = asyncio.Lock()
-        _AGENT_PROFILE_RUN_LOCKS[profile_id] = lock
+        locks[profile_id] = lock
     return lock
 
 
@@ -51,6 +48,7 @@ async def lifespan(app: FastAPI):
     core_, cleanups = await build_core(settings)
     state["core"] = core_
     state["tasks"] = set()
+    state["profile_run_locks"] = {}
     try:
         yield
     finally:

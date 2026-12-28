@@ -359,7 +359,7 @@ landed and the suite is green. End with what is still open.
   a persistent volume (fleet replay cache lives there).
 - Re-run `tools/model_bench.py` on llama3.2:3b, qwen3.5:4b, gemma3:4b on a host with enough RAM;
   pick the final default model.
-- Port the Ollama setup into the `grok-bot-` repo (packaged AVRONE); untouched so far.
+- Port the Ollama setup into the companion agent-network repository (legacy repository slug: `grok-bot-`); untouched so far.
 - Docker image builds only where Docker exists (not in every sandbox).
 - Remaining missed lines: run coverage with `term-missing`; `bridge.py` has one provably unreachable line.
 

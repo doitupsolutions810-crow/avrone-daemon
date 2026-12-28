@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -254,9 +255,9 @@ _load_dotenv(env_file())
 # Provider endpoints and branding metadata are data, not executable conditionals.
 # The checked-in catalog is package data and may be reviewed independently.
 PROVIDER_CATALOG_PATH = Path(__file__).with_name("provider_catalog.json")
-_PROVIDER_ID_RE = __import__("re").compile(r"[a-z][a-z0-9_-]{0,47}\\Z")
-_ENV_NAME_RE = __import__("re").compile(r"[A-Z][A-Z0-9_]{0,127}\\Z")
-_HEADER_NAME_RE = __import__("re").compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}\\Z")
+_PROVIDER_ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,47}\\Z")
+_ENV_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,127}\\Z")
+_HEADER_NAME_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}\\Z")
 _LOCAL_PROVIDER_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "host.docker.internal"})
 
 
@@ -324,7 +325,7 @@ def load_provider_catalog(path: Path | str | None = None) -> dict[str, dict[str,
             if scope == "local" and parsed.scheme == "http" and parsed.hostname.lower() not in _LOCAL_PROVIDER_HOSTS:
                 raise ProviderCatalogError(f"{provider_id}: cleartext HTTP is only allowed for local endpoints")
         session_header = entry.get("session_header", "")
-        if not isinstance(session_header, str) or (session_header and not _HEADER_NAME_RE.fullmatch(session_header)):
+        if (not isinstance(session_header, str) or (session_header and (not _HEADER_NAME_RE.fullmatch(session_header) or not session_header.lower().startswith("x-")))):
             raise ProviderCatalogError(f"{provider_id}: session_header is invalid")
         static_headers = entry.get("static_headers", {})
         if not isinstance(static_headers, dict) or len(static_headers) > 8:
@@ -332,7 +333,7 @@ def load_provider_catalog(path: Path | str | None = None) -> dict[str, dict[str,
         checked_headers: dict[str, str] = {}
         for key, value in static_headers.items():
             if (not isinstance(key, str) or not _HEADER_NAME_RE.fullmatch(key)
-                    or key.lower() in {"authorization", "proxy-authorization", "cookie", "set-cookie"}
+                    or key.lower() in {"authorization", "proxy-authorization", "cookie", "set-cookie", "host", "content-length", "transfer-encoding", "connection", "upgrade", "proxy-connection", "keep-alive", "te", "trailer"}
                     or not isinstance(value, str) or len(value) > 128 or not value.isprintable()):
                 raise ProviderCatalogError(f"{provider_id}: unsafe static header")
             checked_headers[key] = value

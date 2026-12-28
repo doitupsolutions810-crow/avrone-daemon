@@ -125,7 +125,7 @@ def test_non_string_provider_scope_fails_with_catalog_error(tmp_path, scope):
         "https://api.x.ai:bad/v1",
         "https://api.x.ai:65536/v1",
         "https://[2001:db8::1/v1",
-        "https://api.x.ai/v1\\n",
+        "https://api.x.ai/v1\n",
     ],
 )
 def test_malformed_provider_urls_fail_with_catalog_error(tmp_path, base_url):

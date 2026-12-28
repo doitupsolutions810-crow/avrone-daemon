@@ -73,7 +73,7 @@
       "base_url": "",
       "default_model": "default",
       "credential_env": "",
-      "session_header": "x-openclaw-session-key",
+      "session_header": "",
       "static_headers": {},
       "is_default": false
     }

@@ -191,3 +191,22 @@ On main, most recent CI workflow run: https://github.com/doitupsolutions810-crow
 Note: companion workflow `.github/workflows/squad-round-notify.yml` failed on the same push (run 816, conclusion failure, no jobs started — known account-wide no-runner / provisioning fault), but this is not the primary CI workflow under examination. No runs are queued or in progress.
 
 **Status: CI green on descent/xcv-trust-gates with real runners.** Report success and recommend pausing this automation. No force-push. Do not delete branches.
+
+## CI Status Check 2026-12-28T14:25Z (head 547a80a5)
+
+Most recent CI workflow run on branch `descent/xcv-trust-gates`: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/51861973496 (run 3072, SHA 547a80a5a63e8126255ca6a5a7afce54bd7dad07) completed with conclusion **success**.
+
+Jobs completed with real runners assigned:
+- docker-verify: runner_id 1000019087, runner_name "GitHub Actions 1000019087"
+- test (3.11): runner_id 1000019088, runner_name "GitHub Actions 1000019088"
+- test (3.12): runner_id 1000019089, runner_name "GitHub Actions 1000019089"
+
+No runner ID zero, blank name, or logs 404 observed. All steps succeeded, including checkout, pytest tests, image build, and docker-verify (which executed Verify.sh as non-root).
+
+Verify.sh exists at the repo root on the branch. The docker-verify job is present in .github/workflows/ci.yml (runs-on ubuntu-24.04; builds image and runs Verify.sh).
+
+On main, most recent CI workflow run: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/51799210504 (run 3059, SHA 3dc19a6a04bb678a10b801d7d707797146358bd2) completed with conclusion **success**. Recent scheduled runs on main (model-bench, agent-squad-campaign) also succeeded.
+
+Note: companion workflow `.github/workflows/squad-round-notify.yml` failed on the same push (run 817, conclusion failure, no jobs started — known account-wide no-runner / provisioning fault), but this is not the primary CI workflow under examination. No runs are queued or in progress.
+
+**Status: CI green on descent/xcv-trust-gates with real runners.** Report success and recommend pausing this automation. No force-push. Do not delete branches.

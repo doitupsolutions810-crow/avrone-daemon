@@ -558,7 +558,7 @@ class Settings:
     breaker_threshold: int = field(default_factory=_int("AVRONE_BREAKER_THRESHOLD", 3))
     breaker_cooldown: float = field(default_factory=_float("AVRONE_BREAKER_COOLDOWN", 30))
 
-    # --- Orchestration (Grok Heavy style squad) ---
+    # --- Trinity parallel-squad orchestration ---
     squad_size: int = field(default_factory=_int("AVRONE_SQUAD_SIZE", 4))
     deep_squad_size: int = field(default_factory=_int("AVRONE_DEEP_SQUAD_SIZE", 4))
     max_parallel: int = field(default_factory=_int("AVRONE_MAX_PARALLEL", 6))  # concurrent LLM calls

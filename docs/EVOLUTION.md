@@ -10,8 +10,8 @@ through contracts (HTTP, MCP, events), never by copying their code over AVRONE's
 
 | System | Real core (what runs) | Already in AVRONE? |
 |---|---|---|
-| **avrone-daemon** (this repo, v0.34 → v0.35) | Grok-Heavy squads + Lead merge, deep review waves, ctxspawn, bridge blackboard, netsquad fleet (HMAC-signed), memory, checkpoints, evolve loop, MCP client+server, Mac autopilot, ~2,950 tests | — (canonical) |
-| **Avrone** | Same lineage; held 9 commits the daemon lacked (Grok Bot bridge contract, bridge chaos + multiprocess tests, cross-process journal compaction lock) | **Merged in v0.35** (no force, `--no-ff`) |
+| **avrone-daemon** (this repo, v0.34 → v0.35) | parallel specialist squads + Lead synthesis, deep review waves, ctxspawn, bridge blackboard, netsquad fleet (HMAC-signed), memory, checkpoints, evolve loop, MCP client+server, Mac autopilot, ~2,950 tests | — (canonical) |
+| **Avrone** | Same lineage; held 9 commits the daemon lacked (legacy companion-agent bridge contract, bridge chaos + multiprocess tests, cross-process journal compaction lock) | **Merged in v0.35** (no force, `--no-ff`) |
 | **grok-bot-** | Docker execution, persistent browser, team tools, console UI | Contract only (`integrations/grok-bot`, `scripts/verify-grok-bridge.sh`) |
 | **capability-authority** | Short-lived signed capabilities, attenuation (no amplification), dual approval, reconcile-before-retry, signed receipts, SPIFFE identity | **First slice merged in v0.35: `avrone/capgate.py`** |
 | **GreatScale-…-Fusion-Bridge** | Relay: AVRONE blackboard ↔ CycleKernal CognitiveBridge (trait/mood updates) | Partly: `avrone/greatscale.py` (residual/heat coordinate). Relay still runs against a Flask *shim*, not the real `/api/bridge` |
@@ -56,13 +56,13 @@ become the first security panel.
 static page. Make the Next.js app the primary UI over AVRONE's API (squads, runs, fleet map,
 capgate chain status), keep the static HUD as the zero-dependency fallback.
 
-### E. Execution: Grok Bot as the sandboxed runner
-Keep the existing contract, then let AVRONE's `DockerRunner` delegate to Grok Bot's persistent
+### E. Execution: companion agent network as the sandboxed runner
+Keep the existing contract, then let AVRONE's `DockerRunner` delegate to the companion service's persistent
 browser/containers for web-heavy lanes, with every delegated call receipted by capgate.
 
 ## 3. What not to merge
 
-- Copying Grok Bot's bundled `avrone/` package or any other repo's code over this package
+- Copying the companion service's bundled `avrone/` package or any other repo's code over this package
   (overlapping, independently evolved implementations; it would silently revert ~40 rounds of
   hardening).
 - great-scale's physics language as runtime claims. Keep it as what it is: a mathematical lens on

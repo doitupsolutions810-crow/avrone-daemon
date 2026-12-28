@@ -11,7 +11,7 @@ A producer emits one avrone.trial/v2 envelope per completed attempt. It must pre
 - Fleet peers use POST /api/fleet/trials and avrone.trial-ingest/v1.
 - Bridge relays use POST /api/fleet/bridge/trials and avrone.bridge-trial-ingest/v1.
 - Both require the fleet HMAC, replay protection, hop bound, capability, and explicit receiver allowlist.
-- Grok Bot and CycleKernel may expose the same schema through their own HTTP/MCP clients. They must forward the full envelope and preserve the receiver's result states.
+- External agent-network clients and CycleKernel may expose the same schema through their own HTTP/MCP clients. They must forward the full envelope and preserve the receiver's result states.
 - Great Scale and dashboards consume an AVRONE pass/fail snapshot; non-pass outcomes remain operational evidence and do not enter the pool.
 
 ## Prohibited shortcuts

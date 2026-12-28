@@ -12,6 +12,7 @@ PRODUCT_COPY_SURFACES = (
     "tools/model_bench.py",
     "avrone-a12lr/README.md",
     "avrone-a12lr/dashboard/index.html",
+    "avrone-a12lr/agents/grok_bot_integration.py",
     "integrations/grok-bot/README.md",
     "docs/EVOLUTION.md",
     "docs/DESCENT_VII.md",
@@ -39,4 +40,7 @@ def test_factual_provider_and_legacy_bridge_compatibility_remain():
     # Existing on-disk agent IDs and bridge configuration names remain compatible.
     assert "grok-bot-supervisor" in a12lr
     assert "grok-bot-computer-use" in a12lr
+    registry = (ROOT / "avrone-a12lr/agents/grok_bot_integration.py").read_text(encoding="utf-8")
+    assert "grok-bot-supervisor" in registry
+    assert "grok-bot-computer-use" in registry
     assert "GROK_BOT_URL" in bridge

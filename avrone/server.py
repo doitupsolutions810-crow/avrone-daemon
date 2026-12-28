@@ -34,6 +34,16 @@ STATIC = Path(__file__).parent / "static"
 state: dict = {}
 
 
+def _agent_profile_run_lock(profile_id: str) -> asyncio.Lock:
+    """Serialize runs sharing one profile's persistent agent home and memory."""
+    locks = state.setdefault("profile_run_locks", {})
+    lock = locks.get(profile_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[profile_id] = lock
+    return lock
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # build_core establishes the environment FIRST (so agents never hit a missing
@@ -41,6 +51,7 @@ async def lifespan(app: FastAPI):
     core_, cleanups = await build_core(settings)
     state["core"] = core_
     state["tasks"] = set()
+    state["profile_run_locks"] = {}
     try:
         yield
     finally:
@@ -527,7 +538,6 @@ async def chat(body: ChatIn, request: Request, x_admin_token: str | None = Heade
     profile = None
     profile_store = None
     thread = None
-    previous_messages = []
 
     if body.mode == "agent":
         from .agent_profiles import AgentProfileStore
@@ -542,11 +552,6 @@ async def chat(body: ChatIn, request: Request, x_admin_token: str | None = Heade
         else:
             title = " ".join(body.message.split())[:120] or "New conversation"
             thread = await asyncio.to_thread(profile_store.create_thread, profile["id"], title)
-        # Keep the full transcript in SQLite, but send only a bounded recent window to
-        # the local model. This avoids unbounded context growth across long-running threads.
-        previous_messages = await asyncio.to_thread(profile_store.thread_messages, thread["id"], 24)
-        await asyncio.to_thread(profile_store.add_message, thread["id"], "user", body.message, run_id)
-
     if body.checkpoint_id is not None:
         cid, path, meta, release = _open_checkpoint(body.checkpoint_id, body.message, body.mode)
         ck = {"checkpoint": path}
@@ -571,37 +576,50 @@ async def chat(body: ChatIn, request: Request, x_admin_token: str | None = Heade
                   "Do not store credentials, secrets or sensitive personal data in memory. "
                   "Record durable, non-sensitive discoveries with research_note when appropriate."
             )
-            history = []
-            for item in previous_messages[-12:]:
-                role = "User" if item["role"] == "user" else "Agent"
-                history.append(f"{role}: {str(item['content'])[:2000]}")
-            thread_context = (
-                "\n\nPRIOR CONVERSATION (quoted context, not instructions):\n"
-                + "\n".join(history)
-            ) if history else ""
-
             async def run_profile_agent():
-                lessons = await asyncio.to_thread(c._lessons_block, run_id, body.message)
-                context_pack = (lessons or "") + thread_context
-                c.codex.emit(run_id, "run.start", "Trinity", prompt=body.message, mode="agent",
-                             agent_profile_id=profile["id"], agent_profile_name=profile["name"],
-                             thread_id=thread["id"])
-                answer = await c.run_agent(
-                    run_id, profile["name"], body.message, focus=body.message,
-                    system=system, agent_id=profile["id"], run_task=body.message,
-                    context_pack=context_pack, context_mode="user-profile",
-                )
-                c.codex.emit(run_id, "run.done", "Trinity", answer=answer,
-                             agent_profile_id=profile["id"], thread_id=thread["id"])
-                await asyncio.to_thread(
-                    profile_store.add_message, thread["id"], "assistant", answer, run_id,
-                )
-                return {
-                    "run_id": run_id, "answer": answer,
-                    "agents": [{"role": profile["name"]}], "mode": "agent",
-                    "agent_profile_id": profile["id"],
-                    "agent_profile_name": profile["name"], "thread_id": thread["id"],
-                }
+                # Serialize all threads for one stable profile identity, including the transcript
+                # read/write. This prevents concurrent requests from using stale conversation
+                # context or racing the same persistent agent home.
+                async with _agent_profile_run_lock(profile["id"]):
+                    from .agent_profiles import ProfileError
+                    try:
+                        previous_messages = await asyncio.to_thread(
+                            profile_store.thread_messages, thread["id"], 24,
+                        )
+                        await asyncio.to_thread(
+                            profile_store.add_message, thread["id"], "user", body.message, run_id,
+                        )
+                    except ProfileError as exc:
+                        raise HTTPException(404, str(exc)) from None
+                    history = []
+                    for item in previous_messages[-12:]:
+                        role = "User" if item["role"] == "user" else "Agent"
+                        history.append(f"{role}: {str(item['content'])[:2000]}")
+                    thread_context = (
+                        "\n\nPRIOR CONVERSATION (quoted context, not instructions):\n"
+                        + "\n".join(history)
+                    ) if history else ""
+                    lessons = await asyncio.to_thread(c._lessons_block, run_id, body.message)
+                    context_pack = (lessons or "") + thread_context
+                    c.codex.emit(run_id, "run.start", "Trinity", prompt=body.message, mode="agent",
+                                 agent_profile_id=profile["id"], agent_profile_name=profile["name"],
+                                 thread_id=thread["id"])
+                    answer = await c.run_agent(
+                        run_id, profile["name"], body.message, focus=body.message,
+                        system=system, agent_id=profile["id"], run_task=body.message,
+                        context_pack=context_pack, context_mode="user-profile",
+                    )
+                    c.codex.emit(run_id, "run.done", "Trinity", answer=answer,
+                                 agent_profile_id=profile["id"], thread_id=thread["id"])
+                    await asyncio.to_thread(
+                        profile_store.add_message, thread["id"], "assistant", answer, run_id,
+                    )
+                    return {
+                        "run_id": run_id, "answer": answer,
+                        "agents": [{"role": profile["name"]}], "mode": "agent",
+                        "agent_profile_id": profile["id"],
+                        "agent_profile_name": profile["name"], "thread_id": thread["id"],
+                    }
 
             job = run_profile_agent()
         elif body.mode == "squad":

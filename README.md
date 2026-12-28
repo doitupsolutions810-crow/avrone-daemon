@@ -4,7 +4,7 @@ A self-hosted chat + search system where agents don't just answer, they **work**
 they get a real terminal, a workspace, network access and Docker, they spawn
 sub-agents, and every action they take is logged and shown live on a HUD.
 
-Orchestration follows the **Grok Heavy** pattern: a squad of agents attacks the
+Orchestration uses a **Trinity parallel-squad** pattern: a squad of agents attacks the
 same request in parallel from different angles, then a **Lead** agent compares
 their work like a study group, resolves disagreements, and writes one answer.
 
@@ -29,7 +29,7 @@ backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
 | Sketch item | Where it lives |
 |---|---|
 | AVRONE chatbot/search, website/phone/app | Web UI (mobile-friendly) + REST API any app can call |
-| Chat orchestrate / Agent orchestrate | `chat` mode (one agent) / `squad` mode (Grok Heavy) |
+| Chat orchestrate / Agent orchestrate | `chat` mode (one agent) / `squad` mode (parallel agents) |
 | Agent action logs | Eternal CodeX: `/api/runs`, `/api/runs/{id}`, live Logs tab |
 | Admin-level / terminal access | `/api/terminal` + Terminal tab, gated by `AVRONE_ADMIN_TOKEN` |
 | Backend environment hosting so agents can install resources | Sovereign OS runner, `shell` tool |
@@ -1597,7 +1597,7 @@ All six process bugs below were confirmed by running the new tests against v0.36
 
 | Lane | Finding | Mapping | Verification |
 |---|---|---|---|
-| merge | daemon lacked 9 Avrone commits (Grok Bot bridge contract, bridge chaos + multiprocess tests, cross-process journal compaction lock) | merged `--no-ff`, no conflicts, nothing overwritten | `test_bridge_chaos.py`, `scripts/verify-grok-bridge.sh` |
+| merge | daemon lacked 9 Avrone commits (legacy companion-agent bridge contract, bridge chaos + multiprocess tests, cross-process journal compaction lock) | merged `--no-ff`, no conflicts, nothing overwritten | `test_bridge_chaos.py`, `scripts/verify-grok-bridge.sh` |
 | fuzz | example tests can't show the space between examples | `test_round41_fuzz_soak.py`: seeded hostile generators (lone surrogates, NUL, think/harmony wrappers, truncated JSON, 5k-deep nesting, 2 MB finals) against parse/normalize/reply_text/subtasks/clip/compact, fleet HMAC (valid-once, any single tamper refused, junk headers only ever `GatewayRefused`), 4-thread memstore soak + torn tail, checkpoint reload soak. `FUZZ_ITERS` (default 400) scales it | 6,000-iteration soak: 26/26 green after one test-side fix (1-char clip limit keeps tail only) |
 | capgate | every agent held ambient power over every tool | `avrone/capgate.py` (`AVRONE_CAPGATE=off|audit|enforce`, default off): signed expiring capabilities from `AVRONE_CAPGATE_POLICY`, ctxspawn children get an **attenuation** (no amplification, depth cap 16), hash-chained HMAC-signed receipts (digests only), `GET /api/capgate` verifies the chain | `test_capgate.py` (24): forged/edited/expired/wrong-audience caps, malformed policy fails closed, chain detects edit/delete/reorder/forge/torn line, 6-thread writers stay linked |
 | docs | systems evolved separately | `docs/EVOLUTION.md`: what each repo is, what is already merged, ranked merge plan | — |
@@ -2032,7 +2032,7 @@ Docker socket, with the workspace bind-mounted.
 ## API
 
 ```bash
-# Squad (Grok Heavy style)
+# Squad (parallel multi-agent synthesis)
 curl -s localhost:8710/api/chat -H 'content-type: application/json' \
   -d '{"message":"Build a FastAPI todo app in the workspace and test it","mode":"squad","squad_size":4}'
 
@@ -2066,15 +2066,15 @@ to disable the admin terminal.
 pytest -q     # runs fully offline with the mock model and local runner
 ```
 
-## System bridge (Grok Bot)
+## Companion agent-network bridge
 
-AVRONE concludes into one system with its Node twin, [Grok Bot](https://github.com/doitupsolutions810-crow/grok-bot-):
+AVRONE can integrate with an optional companion Node agent-network service (the existing deployment repository is [available here](https://github.com/doitupsolutions810-crow/grok-bot-)):
 
-- **Inbound:** Grok Bot agents call this AVRONE's plain `/api/chat` through their `avrone.squad` tool (`AVRONE_URL`, e.g. `http://host.docker.internal:8710`), running full squad/deep modes here.
-- **Outbound:** AVRONE agents reach Grok Bot's terminal, browser and team via the built-in `http_request` tool — e.g. `http_request POST http://localhost:3000/api/chat {"message": "...", "mode": "squad"}`.
-- **MCP, both ways:** `avrone-mcp` serves this AVRONE to any MCP client (Grok Bot handshakes MCP servers at boot); `mcp.json` loads external tools into AVRONE.
+- **Inbound:** Companion-network agents call this AVRONE's plain `/api/chat` through their `avrone.squad` tool (`AVRONE_URL`, e.g. `http://host.docker.internal:8710`), running full squad/deep modes here.
+- **Outbound:** AVRONE agents reach the companion service's terminal, browser and team via the built-in `http_request` tool — e.g. `http_request POST http://localhost:3000/api/chat {"message": "...", "mode": "squad"}`.
+- **MCP, both ways:** `avrone-mcp` serves this AVRONE to any MCP client (the companion service can connect to MCP servers at boot); `mcp.json` loads external tools into AVRONE.
 
-Grok Bot's `launch.sh` boots both systems in sequence and runs their live tests; `./verify.sh` proves the combined boot locally (verdict in Grok Bot's `data/VERIFY.md`).
+The companion service's `launch.sh` boots both systems in sequence and runs its live tests; `./verify.sh` verifies the combined boot locally (verdict in the companion repository's `data/VERIFY.md`).
 
 
 ## Roadmap

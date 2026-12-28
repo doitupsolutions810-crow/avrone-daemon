@@ -39,7 +39,7 @@ TASK:
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "avrone_squad",
-        "title": "AVRONE squad (Grok Heavy style)",
+        "title": "AVRONE squad (Parallel Specialist Synthesis)",
         "description": "Run a task with a parallel squad of AVRONE agents (planner splits it into angles, "
                        "agents work them with real tools, a lead cross-checks and merges one answer).",
         "inputSchema": {"type": "object", "properties": {

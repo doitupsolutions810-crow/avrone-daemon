@@ -20,10 +20,10 @@ from avrone.config import (Settings, clean_api_key, normalize_base_url, parse_do
 @pytest.mark.parametrize("raw,provider,want", [
     ("http://127.0.0.1:11434/v1/chat/completions", "ollama", "http://127.0.0.1:11434/v1"),
     ("https://openrouter.ai/api/v1/chat/completions/", "openrouter", "https://openrouter.ai/api/v1"),
-    ("http://h:8080/v1/completions", "custom", "http://h:8080/v1"),
-    ("http://h:8080/v1///", "custom", "http://h:8080/v1"),
-    ('"http://h:8080/v1"', "custom", "http://h:8080/v1"),
-    ("  'http://h:8080/v1'  ", "custom", "http://h:8080/v1"),
+    ("http://127.0.0.1:8080/v1/completions", "custom", "http://127.0.0.1:8080/v1"),
+    ("http://127.0.0.1:8080/v1///", "custom", "http://127.0.0.1:8080/v1"),
+    ('"http://127.0.0.1:8080/v1"', "custom", "http://127.0.0.1:8080/v1"),
+    ("  'http://127.0.0.1:8080/v1'  ", "custom", "http://127.0.0.1:8080/v1"),
     ("localhost:11434", "ollama", "http://localhost:11434/v1"),
     ("127.0.0.1:1234/v1", "custom", "http://127.0.0.1:1234/v1"),
     ("192.168.1.20:11434", "custom", "http://192.168.1.20:11434/v1"),
@@ -136,7 +136,7 @@ def test_dotenv_file_non_utf8_and_dir(tmp_path):
 def test_invalid_url_becomes_llmerror_no_retry(monkeypatch):
     monkeypatch.setenv("AVRONE_LLM_MODE", "live")
     monkeypatch.setenv("AVRONE_PROVIDER", "custom")
-    monkeypatch.setenv("AVRONE_LLM_BASE_URL", "http://h:8080/v1")
+    monkeypatch.setenv("AVRONE_LLM_BASE_URL", "http://127.0.0.1:8080/v1")
     monkeypatch.setenv("AVRONE_LLM_RETRIES", "3")
     monkeypatch.setenv("AVRONE_LLM_BACKOFF", "0")
     monkeypatch.delenv("AVRONE_LLM_FALLBACKS", raising=False)

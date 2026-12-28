@@ -35,6 +35,12 @@ def test_host_rejects(raw):
         netdiag._host({"host": raw} if raw is not None else {})
 
 
+@pytest.mark.parametrize("raw", [True, 7, 1.5, [], {}, None])
+def test_host_rejects_non_string_before_network(raw):
+    with pytest.raises(ValueError, match="host must be a string"):
+        netdiag._host({"host": raw})
+
+
 def test_is_ip():
     assert netdiag._is_ip("::1") and netdiag._is_ip("8.8.8.8")
     assert not netdiag._is_ip("example.com") and not netdiag._is_ip("999.1.1.1")

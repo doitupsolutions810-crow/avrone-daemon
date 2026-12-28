@@ -4,9 +4,9 @@ A self-hosted chat + search system where agents don't just answer, they **work**
 they get a real terminal, a workspace, network access and Docker, they spawn
 sub-agents, and every action they take is logged and shown live on a HUD.
 
-Orchestration follows the **Grok Heavy** pattern: a squad of agents attacks the
-same request in parallel from different angles, then a **Lead** agent compares
-their work like a study group, resolves disagreements, and writes one answer.
+Orchestration follows Trinity's parallel-squad pattern: specialist agents attack
+the same request from different angles, then a **Lead** agent compares their work,
+resolves disagreements, and writes one attributed answer.
 
 The model brain is your **OpenClaw** Gateway by default (any OpenAI-compatible
 backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
@@ -29,13 +29,24 @@ backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
 | Sketch item | Where it lives |
 |---|---|
 | AVRONE chatbot/search, website/phone/app | Web UI (mobile-friendly) + REST API any app can call |
-| Chat orchestrate / Agent orchestrate | `chat` mode (one agent) / `squad` mode (Grok Heavy) |
+| Chat orchestrate / Agent orchestrate | `chat` mode (one agent) / `squad` mode (parallel multi-agent synthesis) |
 | Agent action logs | Eternal CodeX: `/api/runs`, `/api/runs/{id}`, live Logs tab |
 | Admin-level / terminal access | `/api/terminal` + Terminal tab, gated by `AVRONE_ADMIN_TOKEN` |
 | Backend environment hosting so agents can install resources | Sovereign OS runner, `shell` tool |
 | Long-term artifacts, Docker, network, real terminal | `background: true` runs, Docker runner, `fetch`, `shell` |
 | HUD display for hosted environments | HUD tab: live agent tree, current tool, status |
 | Agents spawn sub-agents | `spawn` tool (depth-limited by `AVRONE_MAX_SPAWN_DEPTH`) |
+
+## Agent Studio: named agents, memory, threads and voice
+
+Open the separate Agent Studio at `/studio`; the existing AVRONE dashboard remains at `/`.
+
+- **Named agents:** create agents from researcher, analyst, builder, reviewer, tutor or synthesizer base sets, then add role-specific instructions. A profile changes guidance only; it cannot grant tools or runtime capabilities.
+- **Persistent conversations:** each profile has a stable identity, private memory namespace and saved conversation threads. Archiving a profile retains its evidence and transcript history.
+- **Memory and research:** view or manage profile-scoped memories and browse bounded, durable research notes. Memory values are redacted before display.
+- **Voice:** microphone recognition and browser speech output are opt-in. Browser speech support varies by browser and operating system; transcription is not represented as necessarily on-device. Optional ElevenLabs speech output can be configured with `AVRONE_ELEVENLABS_API_KEY` and `AVRONE_ELEVENLABS_VOICE_ID`; the interactive default is `eleven_v4_turbo`.
+
+Studio endpoints are protected by the same local/admin access policy as the daemon's other local workspace routes. Profile, memory and thread data are stored under the daemon's private data directory.
 
 ## v0.2: Deep Analysis, MCP, plugins, 17 tools
 
@@ -2032,7 +2043,7 @@ Docker socket, with the workspace bind-mounted.
 ## API
 
 ```bash
-# Squad (Grok Heavy style)
+# Squad (parallel specialist-agent synthesis)
 curl -s localhost:8710/api/chat -H 'content-type: application/json' \
   -d '{"message":"Build a FastAPI todo app in the workspace and test it","mode":"squad","squad_size":4}'
 

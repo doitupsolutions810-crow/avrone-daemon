@@ -140,7 +140,7 @@ def test_malformed_provider_urls_fail_with_catalog_error(tmp_path, base_url):
 def test_local_scope_rejects_a_public_https_endpoint(tmp_path):
     source = __import__("pathlib").Path(__file__).parents[1] / "avrone" / "provider_catalog.json"
     raw = json.loads(source.read_text())
-    raw[0]["base_url"] = "https://public.example/v1"
+    raw["providers"][0]["base_url"] = "https://public.example/v1"
     path = tmp_path / "providers.json"
     path.write_text(json.dumps(raw))
     with pytest.raises(ProviderCatalogError, match="loopback or private"):

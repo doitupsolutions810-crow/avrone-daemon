@@ -44,7 +44,7 @@ Open the separate Agent Studio at `/studio`; the existing AVRONE dashboard remai
 - **Named agents:** create agents from researcher, analyst, builder, reviewer, tutor or synthesizer base sets, then add role-specific instructions. A profile changes guidance only; it cannot grant tools or runtime capabilities.
 - **Persistent conversations:** each profile has a stable identity, private memory namespace and saved conversation threads. Archiving a profile retains its evidence and transcript history.
 - **Memory and research:** view or manage profile-scoped memories and browse bounded, durable research notes. Memory values are redacted before display.
-- **Voice:** microphone recognition and browser speech output are opt-in. Browser speech support varies by browser and operating system; transcription is not represented as necessarily on-device. Optional ElevenLabs speech output can be configured with `AVRONE_ELEVENLABS_API_KEY` and `AVRONE_ELEVENLABS_VOICE_ID`; the interactive default is `eleven_v4_turbo`.
+- **Voice:** microphone recognition and browser speech output are opt-in. Browser speech support varies by browser and operating system; transcription is not represented as necessarily on-device. Optional ElevenLabs speech output can be configured with `AVRONE_ELEVENLABS_API_KEY` and `AVRONE_ELEVENLABS_VOICE_ID`; when enabled, the text you request to speak is sent to the configured ElevenLabs API. It is disabled without both settings. The interactive default is `eleven_v4_turbo`.
 
 Studio endpoints are protected by the same local/admin access policy as the daemon's other local workspace routes. Profile, memory and thread data are stored under the daemon's private data directory.
 

@@ -41,7 +41,7 @@ The signed from value is recorded separately from the envelope's source fields. 
 
 - FleetTrialAdapter sends and receives the fleet wrapper.
 - BridgeTrialAdapter sends and receives a bridge-run-scoped wrapper. It leaves ordinary Bridge posts and their JSONL journal unchanged.
-- Grok Bot, CycleKernel, Great Scale, and dashboards exchange only the versioned HTTP/MCP/event contracts. They must not copy AVRONE's internal implementation or write directly to the SQLite database.
+- External agent-network clients, CycleKernel, Great Scale, and dashboards exchange only the versioned HTTP/MCP/event contracts. They must not copy AVRONE's internal implementation or write directly to the SQLite database.
 - Great Scale receives only the accepted pass/fail projection. Independence remains not_assessed unless a separately reviewed sampling design supports another conclusion.
 
 ## Result states

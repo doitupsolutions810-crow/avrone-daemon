@@ -61,7 +61,7 @@ N = 1 the detection probability is D(p, 1) = p. Corollaries:
 that runs the checks — is itself a Great Scale object: the lock regime's
 detectable set is the cone floor {0, 1}, its residual heat budget is zero,
 and its orientation channel (which side of the floor a run lands on) is the
-only signal it can transmit per epoch. The bridge between AVRONE and Grok Bot
+only signal it can transmit per epoch. The bridge between AVRONE and the companion agent network
 inherits this: contract checks executed under the lock must be deterministic
 and self-describing on failure, and anything statistical belongs on a host
 where N can grow. This is why the swarm-executor contracts run as assertions
@@ -302,7 +302,7 @@ lambda_sat = 0.25 events per tick. Flood the channel and the trait pins at 1.0:
 the decay can never pull it down while the flood lasts, and afterwards recovery
 takes 69 ticks to reach 0.75 and 230 ticks to reach 0.55. The trait "can no
 longer tell signal from noise" — the parallel descent calls curiosity a DoS
-counter. This is the third system in the merged map (Avrone, Grok Bot, and now
+counter. This is the third system in the merged map (Avrone, the companion agent network, and now
 CycleKernal) independently obeying the same law, in the third KIND of channel:
 not a detection gate (Descent I), not a memory gate (Descent II), not a merge
 point (Descent III) — an ACTUATOR.

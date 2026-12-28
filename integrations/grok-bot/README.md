@@ -1,25 +1,27 @@
-# AVRONE ↔ Grok Bot integration
+# AVRONE ↔ companion agent-network integration
+
+Legacy compatibility: the repository/folder slug, existing agent IDs, and `GROK_BOT_URL` environment variable are retained as stable integration identifiers. New product labels use provider-neutral wording.
 
 This integration keeps AVRONE as the canonical orchestration and state layer while
-Grok Bot supplies its Docker-backed execution, persistent browser, team tools and
-console. Do not copy Grok Bot's bundled `avrone/` package over AVRONE's package:
+companion service supplies its Docker-backed execution, persistent browser, team tools and
+console. Do not copy companion service's bundled `avrone/` package over AVRONE's package:
 the repositories contain overlapping but independently evolved implementations.
 
 ## Topology
 
 - AVRONE API: `http://127.0.0.1:8710` on the host.
-- Grok Bot API/UI: `http://127.0.0.1:3000`.
-- Grok Bot container reaches a host-run AVRONE through
+- companion service API/UI: `http://127.0.0.1:3000`.
+- companion service container reaches a host-run AVRONE through
   `http://host.docker.internal:8710` (Linux Compose must provide the
   `host-gateway` mapping).
-- Grok Bot → AVRONE uses its `avrone.squad` MCP/tool integration.
-- AVRONE → Grok Bot uses AVRONE's `http_request` tool against
+- companion service → AVRONE uses its `avrone.squad` MCP/tool integration.
+- AVRONE → companion service uses AVRONE's `http_request` tool against
   `http://host.docker.internal:3000/api/chat` from a container, or the
-  host's reachable Grok Bot address from a host-run AVRONE.
+  host's reachable companion service address from a host-run AVRONE.
 
 ## Required configuration
 
-In Grok Bot's environment:
+In companion service's environment:
 
 ```dotenv
 AVRONE_URL=http://host.docker.internal:8710
@@ -33,18 +35,18 @@ Never publish either API or the Docker control plane to the public internet.
 ## Launch order
 
 1. Start and health-check AVRONE.
-2. Start Grok Bot with `AVRONE_URL` set.
+2. Start companion service with `AVRONE_URL` set.
 3. Confirm both status endpoints.
 4. Run one low-risk chat request in each direction and inspect the run logs.
 5. Run the full test suites before promoting a deployment.
 
-Use the Grok Bot repository's `launch.sh` only on a machine with Docker,
+Use the companion service repository's `launch.sh` only on a machine with Docker,
 Docker Compose v2, the required model storage and the two checked-out
 repositories. It deliberately reports a degraded mode when AVRONE is absent.
 
 ## Security and operational boundaries
 
-- Keep the Grok Bot Docker socket proxy scoped to the documented API allowlist.
+- Keep the companion service Docker socket proxy scoped to the documented API allowlist.
 - Keep agent terminal execution in the configured sandbox; do not mount the
   host Docker socket into an untrusted agent container.
 - Keep browser profile data persistent but private; do not share it across
@@ -59,9 +61,9 @@ repositories. It deliberately reports a degraded mode when AVRONE is absent.
 ## Verification checklist
 
 - [ ] AVRONE `GET /api/status` returns healthy.
-- [ ] Grok Bot `GET /api/status` returns ready.
-- [ ] Grok Bot's AVRONE squad tool can complete a bounded request.
-- [ ] AVRONE can reach Grok Bot's `POST /api/chat` endpoint.
+- [ ] companion service `GET /api/status` returns ready.
+- [ ] companion service's AVRONE squad tool can complete a bounded request.
+- [ ] AVRONE can reach companion service's `POST /api/chat` endpoint.
 - [ ] Both runs appear in their own replayable logs.
 - [ ] Approval gates, authentication and network restrictions remain enabled.
 - [ ] Core and live test suites pass on the deployment host.

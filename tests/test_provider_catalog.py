@@ -136,3 +136,24 @@ def test_malformed_provider_urls_fail_with_catalog_error(tmp_path, base_url):
     path.write_text(json.dumps(raw))
     with pytest.raises(ProviderCatalogError, match="base_url"):
         load_provider_catalog(path)
+
+def test_local_scope_rejects_a_public_https_endpoint(tmp_path):
+    source = __import__("pathlib").Path(__file__).parents[1] / "avrone" / "provider_catalog.json"
+    raw = json.loads(source.read_text())
+    raw[0]["base_url"] = "https://public.example/v1"
+    path = tmp_path / "providers.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ProviderCatalogError, match="loopback or private"):
+        load_provider_catalog(path)
+
+
+def test_remote_http_override_is_rejected_but_private_http_is_allowed():
+    from avrone.config import resolve_provider
+
+    with pytest.raises(ValueError, match="remote model endpoints must use HTTPS"):
+        resolve_provider("custom", base_url="http://public.example/v1", env={})
+    name, url, _, _ = resolve_provider(
+        "custom", base_url="http://192.168.10.12:11434/v1", env={}
+    )
+    assert name == "custom"
+    assert url == "http://192.168.10.12:11434/v1"

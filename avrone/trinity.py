@@ -1137,14 +1137,30 @@ class TrinityCore:
     def _task_boundary_error(self, ctx: AgentContext, name: str, tool: str,
                              args: Any, step: int) -> str | None:
         """Block literal sibling-marker reuse and extra calls under an exact-once assignment."""
-        # Foreign/minimal contexts are permitted for unscoped tool execution.
-        # Missing boundary metadata must not break ordinary observability/tool calls.
-        owned_markers = getattr(ctx, "boundary_owned_markers", ())
-        forbidden_markers = getattr(ctx, "boundary_forbidden_markers", {})
-        exact_once = bool(getattr(ctx, "boundary_exact_once", False))
-        expected_tool = getattr(ctx, "boundary_expected_tool", None)
-        tool_counts = getattr(ctx, "boundary_tool_counts", {})
-        marker_counts = getattr(ctx, "boundary_marker_counts", {})
+        # A foreign/minimal context with no boundary metadata is unscoped.
+        # Partial boundary metadata is not: fail closed rather than creating temporary
+        # counters that could let an exact-once assignment be replayed.
+        boundary_fields = (
+            "boundary_owned_markers", "boundary_forbidden_markers",
+            "boundary_exact_once", "boundary_expected_tool",
+        )
+        if not any(hasattr(ctx, field) for field in boundary_fields):
+            return None
+        required_fields = (
+            "boundary_owned_markers", "boundary_forbidden_markers", "boundary_exact_once",
+            "boundary_expected_tool", "boundary_tool_counts", "boundary_marker_counts",
+            "boundary_violations", "role", "run_id",
+        )
+        missing_fields = [field for field in required_fields if not hasattr(ctx, field)]
+        if missing_fields:
+            return ("ERROR: task-boundary guard blocked this call: incomplete boundary context "
+                    f"({', '.join(missing_fields)}); the tool did not run.")
+        owned_markers = ctx.boundary_owned_markers
+        forbidden_markers = ctx.boundary_forbidden_markers
+        exact_once = bool(ctx.boundary_exact_once)
+        expected_tool = ctx.boundary_expected_tool
+        tool_counts = ctx.boundary_tool_counts
+        marker_counts = ctx.boundary_marker_counts
         scoped = bool(owned_markers or forbidden_markers or (exact_once and expected_tool))
         if not scoped:
             return None
@@ -1187,7 +1203,10 @@ class TrinityCore:
         return None
 
     def _record_task_boundary_result(self, ctx: AgentContext, args: Any, output: str, tool: str) -> None:
-        owned_markers = getattr(ctx, "boundary_owned_markers", ())
+        required_fields = ("boundary_owned_markers", "boundary_marker_outcomes", "run_id", "name")
+        if any(not hasattr(ctx, field) for field in required_fields):
+            return
+        owned_markers = ctx.boundary_owned_markers
         if not owned_markers:
             return
         try:

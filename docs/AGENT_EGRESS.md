@@ -50,10 +50,11 @@ the allowlist should contain only operator-approved HTTPS services. Do not claim
 the proxy proves the protocol inside a TLS tunnel.
 
 This is restricted outbound access, not arbitrary internet access. DNS to private,
-loopback and link-local destinations, unlisted domains, alternate ports, UDP,
-direct agent networking and direct SSH remain disallowed by the network topology and
-proxy policy. The host-side network tools remain disabled when
-`AVRONE_ALLOW_NETWORK=false`.
+loopback and link-local destinations, unlisted domains, alternate ports, UDP and
+direct agent networking remain disallowed. Because CONNECT is an opaque TCP tunnel,
+never allowlist a destination that exposes SSH or another non-HTTPS service on port
+443. SSH to non-allowlisted hosts is not reachable through this proxy. The host-side
+network tools remain disabled when `AVRONE_ALLOW_NETWORK=false`.
 
 Use an allowlist no broader than the services required for the agent workflow. For
 example, include GitHub API and raw-content hosts only when agents need those

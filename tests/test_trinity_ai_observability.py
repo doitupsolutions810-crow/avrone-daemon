@@ -67,3 +67,38 @@ async def test_trinity_validation_error_is_still_a_tool_span(monkeypatch):
     )
     assert result == ("shell", "ERROR: denied")
     assert spans and spans[0]["error"] is True
+
+@pytest.mark.asyncio
+async def test_trinity_partial_boundary_metadata_fails_closed():
+    executed = []
+
+    class Codex:
+        def emit(self, *args, **kwargs):
+            pass
+
+    class Tools:
+        async def call(self, ctx, tool, args):
+            executed.append((tool, args))
+            return "unexpected execution"
+
+    core = TrinityCore.__new__(TrinityCore)
+    core.codex = Codex()
+    core.tools = Tools()
+    # This context advertises an exact-once assignment but omits its counters/audit
+    # fields. It must be rejected rather than receiving ephemeral default counters.
+    ctx = SimpleNamespace(
+        recent_calls=[],
+        boundary_exact_once=True,
+        boundary_expected_tool="fs_read",
+    )
+
+    result = await core._one_call(
+        "run-partial-boundary", "Builder", ctx,
+        {"tool": "fs_read", "args": {"path": "README.md"}, "error": None},
+        step=1, budget={},
+    )
+
+    assert result[0] == "fs_read"
+    assert result[1].startswith("ERROR: task-boundary guard blocked this call")
+    assert executed == []
+

@@ -163,7 +163,7 @@ def test_studio_is_separate_and_dashboard_is_preserved(studio_client):
     assert 'href="/studio"' in dashboard.text
 
     assert studio.status_code == 200
-    assert "AVRONE AGENT STUDIO" in studio.text
+    assert '<span>AGENT STUDIO</span>' in studio.text
     assert 'src="/static/agent-studio.js"' in studio.text
     assert 'href="/static/agent-studio.css"' in studio.text
 

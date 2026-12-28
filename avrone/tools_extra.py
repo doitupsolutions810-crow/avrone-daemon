@@ -112,7 +112,7 @@ async def t_agent_peers(ctx: "AgentContext", args: dict[str, Any]) -> str:
     if str(args.get("format", "json")).strip().lower() == "text":
         if not peers:
             return "No other live agents are currently registered in this run."
-        return "Live peers in this run:\\n" + "\\n".join(
+        return "Live peers in this run:\n" + "\n".join(
             f"- {p['name']} ({p['role'] or 'agent'}; parent: {p['parent'] or 'Lead'}; depth: {p['depth']})"
             for p in peers
         )

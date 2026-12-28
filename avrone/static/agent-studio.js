@@ -430,6 +430,17 @@ function connectEvents() {
   state.eventSocket = socket;
   socket.onmessage = function (event) {
     var e; try { e = JSON.parse(event.data); } catch (_) { return; }
+    if (e.kind === "agent.message_received" && e.data) {
+      var messageType = String(e.data.message_type || "message");
+      if (["finding", "proposal", "handoff", "review_request"].indexOf(messageType) >= 0) {
+        var sender = String(e.data.sender || "another agent").slice(0, 80);
+        var recipient = String(e.data.recipient || "an agent").slice(0, 80);
+        var label = messageType.replace(/_/g, " ");
+        setLive(sender + " sent a " + label + " to " + recipient + ".");
+        if (state.notifications && "Notification" in window && Notification.permission === "granted")
+          new Notification("AVRONE agent collaboration", { body: sender + " sent a " + label + "." });
+      }
+    }
     if (e.kind === "tool.result" && e.data && e.data.tool === "research_note") {
       var output = String(e.data.output || e.data.result || "");
       if (output.indexOf("NEWLY LEARNED") >= 0) {

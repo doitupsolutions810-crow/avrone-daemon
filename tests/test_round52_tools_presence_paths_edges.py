@@ -57,8 +57,11 @@ def _call(core, ctx, name, args):
 _ATOMS = [None, True, False, 0, -1, 2 ** 63, 10 ** 400, 1e308, float("nan"), "", "x", "\ud800",
           "\x00", "../../../etc/passwd", "/etc/passwd", "a" * 20000, "b" * 300, [], {}, [None],
           {"a": 1}, "*", "\n\n", 1.5]
+# These tools open sockets, call external APIs, or spawn network diagnostics. Their
+# safety/edge behavior is covered by dedicated offline tests with faked transports.
 _SKIP_SUBSTR = ("spawn", "shell", "exec", "fetch", "http", "evolve_start", "evolve_propose",
-                "install", "download", "browser", "ssh", "docker", "python", "web_search")
+                "install", "download", "browser", "ssh", "docker", "python", "web_search",
+                "rdap_whois", "ip_geo", "dns_lookup", "tcp_ping", "traceroute")
 _RAW = re.compile(r"^ERROR: (TypeError|AttributeError|KeyError|OverflowError|UnicodeEncodeError|"
                   r"IndexError|RecursionError|OSError: \[Errno 36\])")
 

@@ -46,6 +46,8 @@ MAX_DEPTH = 16
 GENESIS = "0" * 64
 _PROC_KEY = secrets.token_hex(32)
 _LOCK = threading.Lock()
+_WARNED_EPHEMERAL_KEY = False
+_WARNED_EPHEMERAL_LOCK = threading.Lock()
 
 
 class CapDenied(PermissionError):
@@ -80,9 +82,27 @@ def _warn_mode(raw: str) -> None:
           f"(use off, audit or enforce)", file=sys.stderr)
 
 
+def _warn_ephemeral_key() -> None:
+    """An enabled gate with a process-random key cannot verify receipts after restart."""
+    global _WARNED_EPHEMERAL_KEY
+    with _WARNED_EPHEMERAL_LOCK:
+        if _WARNED_EPHEMERAL_KEY:
+            return
+        _WARNED_EPHEMERAL_KEY = True
+    import sys
+    print(
+        "AVRONE: capability gate is enabled without a stable AVRONE_CAPGATE_KEY "
+        "or AVRONE_FLEET_TOKEN; capability signatures and receipt chains will not "
+        "verify across process restarts or peer nodes. Configure a stable secret.",
+        file=sys.stderr,
+    )
+
+
 def _key() -> bytes:
     from .config import shared_key_text  # round 82: "  " key hid the fleet token default
     k = shared_key_text()
+    if not k and mode() in ("audit", "enforce"):
+        _warn_ephemeral_key()
     return (k or _PROC_KEY).encode()
 
 

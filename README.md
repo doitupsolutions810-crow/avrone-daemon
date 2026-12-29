@@ -11,6 +11,12 @@ disagreements, and produces one answer.
 The model brain is your **OpenClaw** Gateway by default (any OpenAI-compatible
 backend works too: xAI Grok, OpenAI, Ollama, LM Studio, vLLM).
 
+
+
+## Capability gate operations
+
+The optional signed tool-capability gate supports off, audit, and enforce modes. Before enabling enforcement, provision a stable signing key and define a restrictive policy using the exact tool identifiers in the live registry. See [Capability gate operations](docs/CAPGATE_OPERATIONS.md) for key custody, safe rollout, default-policy behavior, and receipt-chain verification.
+
 ## Security defaults
 
 AVRONE's API process needs network access for model providers and explicit web-fetch tools.

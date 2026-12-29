@@ -66,6 +66,23 @@ def test_junk_mode_is_off(monkeypatch):
     assert capgate.mode() == "off"
 
 
+def test_enabled_gate_warns_once_when_only_process_random_key_is_available(
+        tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("AVRONE_CAPGATE_KEY", raising=False)
+    monkeypatch.delenv("AVRONE_FLEET_TOKEN", raising=False)
+    monkeypatch.setenv("AVRONE_CAPGATE", "enforce")
+    monkeypatch.setattr(capgate, "_WARNED_EPHEMERAL_KEY", False)
+
+    first = capgate.issue("Agent1", ["echo"], run_id="run1")
+    second = capgate.issue("Agent1", ["echo"], run_id="run1")
+    assert capgate.check_sig(first)[0] and capgate.check_sig(second)[0]
+
+    warning = capsys.readouterr().err
+    assert warning.count("without a stable AVRONE_CAPGATE_KEY") == 1
+    assert "will not verify across process restarts" in warning
+    assert "AVRONE_CAPGATE_KEY" in warning and "AVRONE_FLEET_TOKEN" in warning
+
+
 def test_enforce_refuses_outside_policy_and_records(tmp_path, monkeypatch):
     monkeypatch.setenv("AVRONE_CAPGATE", "enforce")
     monkeypatch.setenv("AVRONE_CAPGATE_POLICY", json.dumps({"*": ["read_*", "echo"]}))

@@ -45,3 +45,22 @@ On main, most recent CI workflow run: https://github.com/doitupsolutions810-crow
 Note: companion workflow `.github/workflows/squad-round-notify.yml` failed on the same push (run 864, conclusion failure, no jobs started — known account-wide no-runner / provisioning fault), but this is not the primary CI workflow under examination. No runs are queued or in progress on the target branch.
 
 **Status: CI green on descent/xcv-trust-gates with real runners.** Report success and recommend pausing this automation. No force-push. Do not delete branches.
+
+## CI Status Check 2027-01-01T16:15Z (head 7429e435)
+
+Most recent CI workflow run on branch `descent/xcv-trust-gates`: https://github.com/doitupsolutions810-crow/avrone-daemon/actions/runs/53163770285 (run 3237, SHA 7429e435aa8f4fb2c9d612a09191308f1f44ca3c) completed with conclusion **success**.
+
+Jobs completed with real runners assigned:
+- docker-verify: runner_id 1000021440, runner_name "GitHub Actions 1000021440"
+- test (3.11): runner_id 1000021442, runner_name "GitHub Actions 1000021442"
+- test (3.12): runner_id 1000021441, runner_name "GitHub Actions 1000021441"
+
+No runner ID zero, blank name, or logs 404 observed. All steps succeeded, including checkout, pytest tests, image build, and docker-verify (which executed Verify.sh as non-root).
+
+Verify.sh exists at the repo root on the branch (confirmed via repository tree). The docker-verify job is present in .github/workflows/ci.yml (runs-on ubuntu-24.04; builds image and runs Verify.sh).
+
+On main, most recent scheduled runs (Agent squad campaign run 67) completed with success. No runs queued or in progress.
+
+Note: companion workflow `.github/workflows/squad-round-notify.yml` failed on the same push (run 867, conclusion failure, no jobs started — known account-wide no-runner / provisioning fault), but this is not the primary CI workflow under examination. No runs are queued or in progress on the target branch.
+
+**Status: CI green on descent/xcv-trust-gates with real runners.** Report success and recommend pausing this automation. No force-push. Do not delete branches.
